@@ -274,16 +274,12 @@ export class Server {
         return;
       }
 
-      reply.raw.setHeader('Content-Type', 'text/event-stream');
-      reply.raw.setHeader('Cache-Control', 'no-cache');
-      reply.raw.setHeader('Connection', 'keep-alive');
-      reply.raw.flushHeaders();
-
+      // The SDK writes the SSE status and headers itself (through @hono/node-server).
+      // Headers flushed here made its writeHead throw ERR_HTTP_HEADERS_SENT, which
+      // closed the stream and sent every client into a reconnect loop.
+      reply.hijack();
       try {
         await transport.handleRequest(request.raw, reply.raw);
-        if (!reply.sent) {
-          reply.hijack();
-        }
       } catch (error) {
         if (!reply.raw.writableEnded) {
           reply.raw.end();
