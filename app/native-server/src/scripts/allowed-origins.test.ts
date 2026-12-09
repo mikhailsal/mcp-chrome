@@ -14,6 +14,8 @@ describe('allowed origins', () => {
   });
 
   test('derives the unpacked extension id the way Chrome does', () => {
+    // The fixture is a POSIX path; Chrome hashes another path form on Windows.
+    if (process.platform === 'win32') return;
     expect(unpackedExtensionId('/opt/mcp-chrome/app/chrome-extension/.output/chrome-mv3-dev')).toBe(
       'eblaefeanbjkejingafgfbfmpfalflnc',
     );
