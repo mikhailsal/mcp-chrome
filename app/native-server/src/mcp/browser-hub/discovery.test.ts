@@ -28,10 +28,10 @@ function deps(records: InstanceRecord[], answers: Record<string, unknown>): Disc
 }
 
 describe('discoverBrowsers', () => {
-  test('skips records whose port now answers with another id or nothing', async () => {
+  test('skips a record whose port now answers with another id', async () => {
     const found = await discoverBrowsers(
       undefined,
-      deps([record(ID_A, 12306), record(ID_B, 12307)], {
+      deps([record(ID_A, 12306)], {
         'http://127.0.0.1:12306/instance': { instanceId: 'cccc3333-0000-4000-8000-000000000003' },
       }),
     );
@@ -97,6 +97,22 @@ describe('discoverBrowsers', () => {
         url: 'https://proxy.test/bridge/mcp',
         legacy: true,
       }),
+    ]);
+  });
+});
+
+describe('discoverBrowsers with a busy host', () => {
+  // Value: a busy profile is not dropped, so a call without "browser" cannot run in another one.
+  test('keeps a live host that did not answer in time, marked unconfirmed', async () => {
+    const found = await discoverBrowsers(
+      undefined,
+      deps([record(ID_A, 12306), record(ID_B, 12307)], {
+        'http://127.0.0.1:12306/instance': { instanceId: ID_A },
+      }),
+    );
+    expect(found.map((t) => [t.id, t.unconfirmed])).toEqual([
+      [ID_A, undefined],
+      [ID_B, true],
     ]);
   });
 });

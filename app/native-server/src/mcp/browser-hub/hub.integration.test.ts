@@ -17,7 +17,7 @@ import {
 } from '@modelcontextprotocol/sdk/types.js';
 import { TOOL_SCHEMAS } from 'chrome-mcp-shared';
 import { STATE_DIR_ENV } from '../../instances/paths';
-import { writeInstanceRecord } from '../../instances/registry';
+import { removeInstanceRecord, writeInstanceRecord } from '../../instances/registry';
 import { createBrowserHub } from '../mcp-server-stdio';
 import type { BrowserHub } from './hub';
 
@@ -137,6 +137,12 @@ function register(host: FakeHost, profileDir: string, startedAt: string, userDat
   });
 }
 
+/** A host that stops closes its server and removes its record, as NativeMessagingHost does. */
+async function stopHost(host: FakeHost): Promise<void> {
+  await host.close();
+  removeInstanceRecord(host.instanceId, process.pid);
+}
+
 /** Two fake browsers (Personal = Default, Work = Profile 2) registered on disk. */
 function useTwoBrowsers(): TwoBrowsers {
   const ctx = {} as TwoBrowsers;
@@ -226,14 +232,14 @@ describe('browser hub with two browsers: routing', () => {
   });
 
   test('uses the remaining browser when the other one goes away', async () => {
-    await ctx.work.close();
+    await stopHost(ctx.work);
     const result = await ctx.hub.callTool('chrome_navigate', { url: 'https://x.test/' });
     expect(textOf(result)).toBe('done in personal');
   });
 
   test('tells the agent when the selected browser closes', async () => {
     await ctx.hub.callTool('select_browser', { browser: 'Work' });
-    await ctx.work.close();
+    await stopHost(ctx.work);
     const result = await ctx.hub.callTool('chrome_navigate', { url: 'https://x.test/' });
     expect(result.isError).toBe(true);
     expect(textOf(result)).toMatch(/no longer connected/);

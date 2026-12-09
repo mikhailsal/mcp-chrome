@@ -44,7 +44,8 @@ function withDeadline<T>(promise: Promise<T>, ms: number): Promise<T> {
 export function describeTargets(targets: BrowserTarget[]): string {
   return targets
     .map(
-      (t) => `[${t.shortId}] ${t.name}${t.profileDir ? ` (${t.profileDir})` : ''}, port ${t.port}`,
+      (t) =>
+        `[${t.shortId}] ${t.name}${t.profileDir ? ` (${t.profileDir})` : ''}, port ${t.port}${t.unconfirmed ? ', not responding' : ''}`,
     )
     .join('; ');
 }
@@ -54,19 +55,19 @@ export function matchTarget(selector: string, targets: BrowserTarget[]): Browser
   const s = selector.trim().toLowerCase();
   const exact = targets.find((t) => t.id.toLowerCase() === s);
   if (exact) return exact;
-  const groups = [
-    targets.filter((t) => t.shortId.toLowerCase() === s),
-    targets.filter((t) => t.name.toLowerCase() === s),
-    targets.filter((t) => (t.profileDir ?? '').toLowerCase() === s),
-    s.length >= 4 ? targets.filter((t) => t.id.toLowerCase().startsWith(s)) : [],
-  ];
-  for (const group of groups) {
-    if (group.length === 1) return group[0];
-    if (group.length > 1) {
-      throw new RoutingError(
-        `"${selector}" matches several browsers: ${describeTargets(group)}. Use the full id: ${group.map((t) => t.id).join(', ')}.`,
-      );
-    }
+  // One browser's folder may be another's name: a match on any field counts.
+  const matches = targets.filter(
+    (t) =>
+      t.shortId.toLowerCase() === s ||
+      t.name.toLowerCase() === s ||
+      (t.profileDir ?? '').toLowerCase() === s ||
+      (s.length >= 4 && t.id.toLowerCase().startsWith(s)),
+  );
+  if (matches.length === 1) return matches[0];
+  if (matches.length > 1) {
+    throw new RoutingError(
+      `"${selector}" matches several browsers: ${describeTargets(matches)}. Use the full id: ${matches.map((t) => t.id).join(', ')}.`,
+    );
   }
   const connected = targets.length ? describeTargets(targets) : 'none';
   throw new RoutingError(`No connected browser matches "${selector}". Connected: ${connected}.`);

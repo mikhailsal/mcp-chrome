@@ -76,15 +76,25 @@ export function writeInstanceRecord(record: InstanceRecord): void {
   fs.renameSync(tmp, target);
 }
 
-/** Remove a record, but only if it still belongs to `pid`. */
+/**
+ * Remove a record, but only if it still belongs to `pid`. Moved aside before
+ * the check, as in `removeIfUnchanged`, so a restarted host's record survives.
+ */
 export function removeInstanceRecord(instanceId: string, pid: number = process.pid): void {
   const file = recordPath(instanceId);
+  const aside = `${file}.${process.pid}.stopping`;
   try {
-    const record = parseInstanceRecord(fs.readFileSync(file, 'utf8'));
-    if (record && record.pid !== pid) return; // another host took over this profile
-    fs.unlinkSync(file);
+    fs.renameSync(file, aside);
   } catch {
-    // already gone
+    return; // already gone
+  }
+  try {
+    const record = parseInstanceRecord(fs.readFileSync(aside, 'utf8'));
+    if (record && record.pid !== pid) restoreRecord(aside, file); // another host took over
+  } catch {
+    // The host is stopping; a record it cannot read back is not its to keep.
+  } finally {
+    fs.rmSync(aside, { force: true });
   }
 }
 

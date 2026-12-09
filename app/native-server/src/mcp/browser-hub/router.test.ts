@@ -53,6 +53,22 @@ describe('matchTarget with a shared short id', () => {
     );
     expect(matchTarget(near.id, [A, near])).toBe(near);
   });
+
+  // Value: an action meant for one profile never runs in another that happens to share a label.
+  test('rejects a selector that is one browser folder and another browser name', () => {
+    const named = target('dddd4444-0000-4000-8000-000000000004', 'Profile 2', 'Profile 4', 12310);
+    expect(() => matchTarget('Profile 2', [B, named])).toThrow(/matches several browsers/);
+  });
+});
+
+describe('BrowserRouter with a browser that does not respond', () => {
+  // Value: a call without "browser" never falls through to the one profile that answered.
+  test('asks for a choice instead of using the other browser', async () => {
+    const busy = { ...B, unconfirmed: true };
+    await expect(router(() => [A, busy]).r.resolve()).rejects.toThrow(
+      /Several browsers are connected: .*port 12307, not responding/,
+    );
+  });
 });
 
 describe('BrowserRouter.resolve', () => {

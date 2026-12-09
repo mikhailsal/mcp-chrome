@@ -20,6 +20,8 @@ export interface BrowserTarget {
   port: number;
   url: string;
   legacy: boolean;
+  /** Registered by a live host that did not answer the identity probe in time. */
+  unconfirmed?: boolean;
 }
 
 export interface DiscoveryDeps {
@@ -91,9 +93,13 @@ function fromRecord(record: InstanceRecord, name: string | undefined): BrowserTa
 async function confirmRecords(deps: DiscoveryDeps): Promise<BrowserTarget[]> {
   const records = deps.readRecords();
   const probes = await Promise.all(records.map((r) => deps.getJson(`${baseUrl(r.port)}/instance`)));
-  return records
-    .filter((record, i) => instanceIdOf(probes[i]) === record.instanceId)
-    .map((record) => fromRecord(record, deps.profileName(record)));
+  return records.flatMap((record, i) => {
+    const id = instanceIdOf(probes[i]);
+    if (id && id !== record.instanceId) return []; // another host has this port now
+    const target = fromRecord(record, deps.profileName(record));
+    // A busy host stays listed, so a call without "browser" cannot fall through to another one.
+    return [id ? target : { ...target, unconfirmed: true }];
+  });
 }
 
 /** Liveness at the host's base path, else at the origin, where some proxies keep /ping. */

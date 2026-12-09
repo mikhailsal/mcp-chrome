@@ -26,18 +26,21 @@ function record(overrides: Partial<InstanceRecord> = {}): InstanceRecord {
   };
 }
 
-describe('instance registry', () => {
+/** Each test gets its own state directory. */
+function useTempStateDir(): void {
   let stateDir: string;
-
   beforeEach(() => {
     stateDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mcp-registry-'));
     process.env[STATE_DIR_ENV] = stateDir;
   });
-
   afterEach(() => {
     delete process.env[STATE_DIR_ENV];
     fs.rmSync(stateDir, { recursive: true, force: true });
   });
+}
+
+describe('instance registry', () => {
+  useTempStateDir();
 
   test('writes, reads and removes a record', () => {
     writeInstanceRecord(record({ profile: { userDataDir: '/u', profileDir: 'Default' } }));
@@ -86,12 +89,6 @@ describe('instance registry', () => {
     expect(fs.readdirSync(getInstancesDir())).toEqual([]);
   });
 
-  test('does not remove a record that another process owns now', () => {
-    writeInstanceRecord(record({ pid: 4242 }));
-    removeInstanceRecord(ID_A, process.pid);
-    expect(readInstanceRecords(() => true)).toHaveLength(1);
-  });
-
   test('skips malformed files', () => {
     fs.mkdirSync(getInstancesDir(), { recursive: true });
     fs.writeFileSync(path.join(getInstancesDir(), 'junk.json'), '{not json');
@@ -103,5 +100,30 @@ describe('instance registry', () => {
     expect(parseInstanceRecord(JSON.stringify(record({ port: 70000 })))).toBeNull();
     expect(parseInstanceRecord(JSON.stringify(record({ instanceId: '../etc' })))).toBeNull();
     expect(parseInstanceRecord(JSON.stringify(record()))?.instanceId).toBe(ID_A);
+  });
+});
+
+describe('removeInstanceRecord', () => {
+  useTempStateDir();
+
+  test('does not remove a record that another process owns now', () => {
+    writeInstanceRecord(record({ pid: 4242 }));
+    removeInstanceRecord(ID_A, process.pid);
+    expect(readInstanceRecords(() => true)).toHaveLength(1);
+  });
+
+  // Value: a profile whose host restarts while the old host stops stays discoverable.
+  test('keeps a record that a restarted host wrote while the old host stopped', () => {
+    writeInstanceRecord(record());
+    const restarted = record({ pid: 4242, port: 12312 });
+    const rename = fsReal.renameSync;
+    const spy = jest.spyOn(fsReal, 'renameSync').mockImplementationOnce((from, to) => {
+      rename(from, to); // the stopping host moves its record aside, then the new host writes
+      writeInstanceRecord(restarted);
+    });
+    removeInstanceRecord(ID_A, process.pid);
+    spy.mockRestore();
+    expect(readInstanceRecords(() => true)).toEqual([{ ...restarted, extensionId: undefined }]);
+    expect(fs.readdirSync(getInstancesDir())).toEqual([`${ID_A}.json`]);
   });
 });
