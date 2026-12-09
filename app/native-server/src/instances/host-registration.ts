@@ -109,7 +109,11 @@ export class InstanceRegistration {
       const profile = this.lookupProfile(record);
       if (!profile) return this.scheduleProfileRetry(attempt + 1);
       this.record = { ...record, profile };
-      this.deps.write(this.record);
+      try {
+        this.deps.write(this.record);
+      } catch {
+        // The record without the profile stays; a throw here would crash the host.
+      }
     }, delay);
     this.retryTimer.unref?.();
   }

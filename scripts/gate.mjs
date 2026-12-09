@@ -8,6 +8,7 @@
 import { spawnSync } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { spawnArgs } from './spawn-args.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const EXT = path.join(ROOT, 'app/chrome-extension');
@@ -65,8 +66,8 @@ const STEPS = [
 
 function run(step) {
   const started = Date.now();
-  const [bin, ...args] = step.cmd;
-  const result = spawnSync(bin, args, { cwd: step.cwd, stdio: 'inherit', shell: false });
+  const [bin, args, options] = spawnArgs(step.cmd);
+  const result = spawnSync(bin, args, { cwd: step.cwd, stdio: 'inherit', ...options });
   const secs = ((Date.now() - started) / 1000).toFixed(1);
   return { name: step.name, ok: result.status === 0, secs };
 }

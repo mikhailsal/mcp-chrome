@@ -16,7 +16,7 @@
 import type { AgentActRequest, RealtimeEvent } from 'chrome-mcp-shared';
 import { NativeMessageType } from 'chrome-mcp-shared';
 
-import { getServerPort } from '@/common/server-port';
+import { getServerPort, SERVER_NOT_RUNNING } from '@/common/server-port';
 import {
   BACKGROUND_MESSAGE_TYPES,
   TOOL_MESSAGE_TYPES,
@@ -582,6 +582,7 @@ async function handleSendToAI(
   // Read server port and selected session from storage
   const stored = await chrome.storage.local.get([STORAGE_KEY_SELECTED_SESSION]);
   const port = await getServerPort();
+  if (port === null) return { success: false, error: SERVER_NOT_RUNNING };
   const sessionId = normalizeString(stored?.[STORAGE_KEY_SELECTED_SESSION]).trim();
 
   if (!sessionId) {
@@ -678,12 +679,11 @@ async function handleCancelAI(
     }
   }
 
-  // Determine port
-  let port = activeRequest?.port;
-  if (!port) port = await getServerPort();
+  // Determine port; with no running server there is nothing to cancel there
+  const port = activeRequest?.port ?? (await getServerPort());
 
   // Cancel on server (async, don't await)
-  void cancelRequestOnServer(port, sessionId, requestId);
+  if (port) void cancelRequestOnServer(port, sessionId, requestId);
 
   // Send synthetic cancelled status to UI
   const cancelledEvent = createCancelledStatusEvent(sessionId, requestId);

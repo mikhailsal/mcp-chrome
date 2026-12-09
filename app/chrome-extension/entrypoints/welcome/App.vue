@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { onMounted, reactive, ref } from 'vue';
-import { LINKS, NATIVE_HOST } from '@/common/constants';
+import { onMounted, onUnmounted, reactive, ref } from 'vue';
+import { LINKS, NATIVE_HOST, STORAGE_KEYS } from '@/common/constants';
 import { getServerPort } from '@/common/server-port';
 
 import '../sidepanel/styles/agent-chat.css';
@@ -15,10 +15,23 @@ const COMMANDS = reactive({
   report: 'mcp-chrome-bridge report --copy',
 });
 
-// Each Chrome profile has its own server; show the port of this one.
-onMounted(async () => {
-  COMMANDS.mcpUrl = `http://127.0.0.1:${await getServerPort()}/mcp`;
+// Each Chrome profile has its own server; show the port of this one, also
+// after the server starts on a fallback port while this page is open.
+async function showServerPort() {
+  const port = (await getServerPort()) ?? NATIVE_HOST.DEFAULT_PORT;
+  COMMANDS.mcpUrl = `http://127.0.0.1:${port}/mcp`;
+}
+
+function onStorageChanged(changes: Record<string, chrome.storage.StorageChange>, area: string) {
+  if (area === 'local' && STORAGE_KEYS.SERVER_STATUS in changes) void showServerPort();
+}
+
+onMounted(() => {
+  void showServerPort();
+  chrome.storage.onChanged.addListener(onStorageChanged);
 });
+
+onUnmounted(() => chrome.storage.onChanged.removeListener(onStorageChanged));
 
 type CommandKey = keyof typeof COMMANDS;
 

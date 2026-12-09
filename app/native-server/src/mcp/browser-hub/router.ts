@@ -16,8 +16,13 @@ export class RoutingError extends Error {}
 
 export interface RouterDeps {
   discover: () => Promise<BrowserTarget[]>;
-  /** Open an MCP client session to a native host. */
-  connect: (url: string) => Promise<Client>;
+  /** Open an MCP client session to a native host within `timeoutMs`. */
+  connect: (url: string, timeoutMs: number) => Promise<Client>;
+  /**
+   * Instance id of the host answering at `url`, or null. Checked before each
+   * new session, because another profile's host may have taken the port.
+   */
+  instanceIdAt?: (url: string) => Promise<string | null>;
   now?: () => number;
 }
 
@@ -34,9 +39,10 @@ export function describeTargets(targets: BrowserTarget[]): string {
 /** Find the browser a selector refers to: id, id prefix, name or profile dir. */
 export function matchTarget(selector: string, targets: BrowserTarget[]): BrowserTarget {
   const s = selector.trim().toLowerCase();
-  const exact = targets.find((t) => t.id.toLowerCase() === s || t.shortId.toLowerCase() === s);
+  const exact = targets.find((t) => t.id.toLowerCase() === s);
   if (exact) return exact;
   const groups = [
+    targets.filter((t) => t.shortId.toLowerCase() === s),
     targets.filter((t) => t.name.toLowerCase() === s),
     targets.filter((t) => (t.profileDir ?? '').toLowerCase() === s),
     s.length >= 4 ? targets.filter((t) => t.id.toLowerCase().startsWith(s)) : [],
@@ -45,7 +51,7 @@ export function matchTarget(selector: string, targets: BrowserTarget[]): Browser
     if (group.length === 1) return group[0];
     if (group.length > 1) {
       throw new RoutingError(
-        `"${selector}" matches several browsers: ${describeTargets(group)}. Use the id instead.`,
+        `"${selector}" matches several browsers: ${describeTargets(group)}. Use the full id: ${group.map((t) => t.id).join(', ')}.`,
       );
     }
   }
@@ -60,6 +66,8 @@ export class BrowserRouter {
   private selectedId: string | null = null;
   private cache: { at: number; targets: BrowserTarget[] } | null = null;
   private connections = new Map<string, { url: string; client: Client }>();
+  /** Sessions being opened, so concurrent first calls share one. */
+  private opening = new Map<string, Promise<Client>>();
 
   constructor(private readonly deps: RouterDeps) {}
 
@@ -87,8 +95,8 @@ export class BrowserRouter {
   /** Decide which browser a call goes to (see the rules at the top). */
   async resolve(selector?: string): Promise<BrowserTarget> {
     if (selector) return matchTarget(selector, await this.targets(true));
-    const targets = await this.targets();
     if (this.selectedId) {
+      const targets = await this.targets();
       const fresh = targets.find((t) => t.id === this.selectedId)
         ? targets
         : await this.targets(true);
@@ -99,7 +107,8 @@ export class BrowserRouter {
         `The selected browser is no longer connected. Connected: ${connected}. Call select_browser again.`,
       );
     }
-    const current = targets.length ? targets : await this.targets(true);
+    // Fresh: a browser that connected a moment ago makes this call ambiguous.
+    const current = await this.targets(true);
     if (current.length === 1) return current[0];
     if (current.length === 0) throw new RoutingError(NO_BROWSER_MESSAGE);
     throw new RoutingError(
@@ -113,29 +122,54 @@ export class BrowserRouter {
     args: Record<string, unknown>,
     timeoutMs: number,
   ): Promise<CallToolResult> {
+    // One deadline covers the ping, a reconnect and the call itself.
+    const deadline = this.now() + timeoutMs;
+    const left = () => Math.max(1, deadline - this.now());
     try {
-      const client = await this.clientFor(target);
+      const client = await this.clientFor(target, left);
       return (await client.callTool({ name, arguments: args }, undefined, {
-        timeout: timeoutMs,
+        timeout: left(),
       })) as CallToolResult;
     } catch (error) {
-      this.cache = null; // the browser may have gone away
+      if (error instanceof RoutingError) throw error;
+      // The browser may have gone away: tell the agent so, rather than a socket error.
+      const fresh = await this.targets(true).catch(() => null);
+      if (fresh && !fresh.some((t) => t.id === target.id)) {
+        const connected = fresh.length ? describeTargets(fresh) : 'none';
+        const again = target.id === this.selectedId ? ' Call select_browser again.' : '';
+        throw new RoutingError(
+          `The browser [${target.shortId}] ${target.name} is no longer connected. Connected: ${connected}.${again}`,
+        );
+      }
       throw error;
     }
   }
 
-  private async clientFor(target: BrowserTarget): Promise<Client> {
+  private async clientFor(target: BrowserTarget, left: () => number): Promise<Client> {
     const existing = this.connections.get(target.id);
     if (existing && existing.url === target.url) {
       try {
-        await existing.client.ping();
+        await existing.client.ping({ timeout: left() });
         return existing.client;
       } catch {
         // reconnect below
       }
     }
-    if (existing) await this.drop(target.id);
-    const client = await this.deps.connect(target.url);
+    let opening = this.opening.get(target.id);
+    if (!opening) {
+      opening = this.open(target, left).finally(() => this.opening.delete(target.id));
+      this.opening.set(target.id, opening);
+    }
+    return opening;
+  }
+
+  private async open(target: BrowserTarget, left: () => number): Promise<Client> {
+    await this.drop(target.id);
+    if (!target.legacy && this.deps.instanceIdAt) {
+      const id = await this.deps.instanceIdAt(target.url);
+      if (id !== target.id) throw new Error(`no browser [${target.shortId}] at ${target.url}`);
+    }
+    const client = await this.deps.connect(target.url, left());
     this.connections.set(target.id, { url: target.url, client });
     return client;
   }

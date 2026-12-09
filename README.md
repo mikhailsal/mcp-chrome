@@ -160,6 +160,8 @@ With one browser connected nothing changes: calls go to it. With several and non
 
 The Streamable HTTP endpoint stays per browser: `http://127.0.0.1:12306/mcp` is the first profile, the popup of each profile shows its own port.
 
+Known limitation: a profile folder copied as a whole keeps the extension's browser id, so the copy and the original share one registry entry and only one of them is listed. Remove and reinstall the extension in the copy to give it its own id. Profiles created with Chrome's "Add profile" are not affected.
+
 ## 🛠️ Available Tools
 
 Complete tool list: [Complete Tool List](docs/TOOLS.md)

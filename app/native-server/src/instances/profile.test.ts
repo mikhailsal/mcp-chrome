@@ -1,5 +1,6 @@
-import { afterEach, beforeEach, describe, expect, test } from '@jest/globals';
+import { afterEach, beforeEach, describe, expect, jest, test } from '@jest/globals';
 import * as fs from 'fs';
+import fsReal from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { findProfileByMarker, readProfileName } from './profile';
@@ -27,6 +28,7 @@ describe('profile lookup', () => {
   });
 
   afterEach(() => {
+    jest.restoreAllMocks();
     fs.rmSync(userDataDir, { recursive: true, force: true });
   });
 
@@ -48,6 +50,24 @@ describe('profile lookup', () => {
     makeProfile(userDataDir, 'Default', '000003.log', 'nothing here');
     expect(findProfileByMarker(MARKER, EXT_ID, [userDataDir])).toBeNull();
     expect(findProfileByMarker(MARKER, '../../etc', [userDataDir])).toBeNull();
+  });
+
+  test('skips a storage file that LevelDB removes during the scan', () => {
+    makeProfile(userDataDir, 'Default', '000003.log', 'nothing here');
+    makeProfile(userDataDir, 'Default', '000009.ldb', `xx${MARKER}xx`);
+    const gone = path.join(
+      userDataDir,
+      'Default',
+      'Local Extension Settings',
+      EXT_ID,
+      '000003.log',
+    );
+    const realStat = fsReal.statSync;
+    jest.spyOn(fsReal, 'statSync').mockImplementation(((file: fs.PathLike) => {
+      if (String(file) === gone) throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' });
+      return realStat(file);
+    }) as typeof fsReal.statSync);
+    expect(findProfileByMarker(MARKER, EXT_ID, [userDataDir])?.profileDir).toBe('Default');
   });
 
   test('reads the profile name from Local State', () => {

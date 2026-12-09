@@ -53,6 +53,18 @@ describe('instance registry', () => {
     expect(readInstanceRecords().map((r) => r.instanceId)).toEqual([ID_A, ID_B]);
   });
 
+  test('keeps a record that a restarted host rewrote during cleanup', () => {
+    writeInstanceRecord(record({ pid: 999999 }));
+    const restarted = record({ port: 12310 });
+    // The restarted host replaces the file between the read and the delete.
+    const isAlive = () => {
+      writeInstanceRecord(restarted);
+      return false;
+    };
+    expect(readInstanceRecords(isAlive)).toEqual([]);
+    expect(readInstanceRecords()).toEqual([{ ...restarted, extensionId: undefined }]);
+  });
+
   test('deletes records of dead processes', () => {
     writeInstanceRecord(record({ pid: 999999 }));
     expect(readInstanceRecords((pid) => pid !== 999999)).toEqual([]);

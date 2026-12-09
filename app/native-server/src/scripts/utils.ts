@@ -233,8 +233,8 @@ async function ensureWindowsFilePermissions(packageDistDir: string): Promise<voi
   }
 }
 
-/** Create the Native Messaging host manifest (keeps origins already allowed). */
-export async function createManifestContent(): Promise<any> {
+/** Manifest for `manifestPath`; keeps that file's allowed origins, never another manifest's. */
+export async function createManifestContent(manifestPath: string): Promise<any> {
   const mainPath = await getMainPath();
 
   return {
@@ -242,7 +242,7 @@ export async function createManifestContent(): Promise<any> {
     description: DESCRIPTION,
     path: mainPath, // Node.js executable path
     type: 'stdio',
-    allowed_origins: collectAllowedOrigins(),
+    allowed_origins: collectAllowedOrigins([manifestPath]),
   };
 }
 
@@ -316,13 +316,10 @@ export async function tryRegisterUserLevelHost(targetBrowsers?: BrowserType[]): 
       console.log(colorText(`Detected browsers: ${browsersToRegister.join(', ')}`, 'blue'));
     }
 
-    // 3. Create the manifest content.
-    const manifest = await createManifestContent();
-
     let successCount = 0;
     const results: { browser: string; success: boolean; error?: string }[] = [];
 
-    // 4. Register each browser.
+    // 3. Register each browser.
     for (const browserType of browsersToRegister) {
       const config = getBrowserConfig(browserType);
       console.log(colorText(`\nRegistering for ${config.displayName}...`, 'blue'));
@@ -332,6 +329,7 @@ export async function tryRegisterUserLevelHost(targetBrowsers?: BrowserType[]): 
         await mkdir(path.dirname(config.userManifestPath), { recursive: true });
 
         // Write the manifest file.
+        const manifest = await createManifestContent(config.userManifestPath);
         await writeFile(config.userManifestPath, JSON.stringify(manifest, null, 2));
         console.log(colorText(`✓ Manifest written to ${config.userManifestPath}`, 'green'));
 
@@ -363,7 +361,7 @@ export async function tryRegisterUserLevelHost(targetBrowsers?: BrowserType[]): 
       }
     }
 
-    // 5. Report the results.
+    // 4. Report the results.
     console.log(colorText('\n===== Registration Summary =====', 'blue'));
     for (const result of results) {
       if (result.success) {
@@ -408,17 +406,15 @@ export async function registerWithElevatedPermissions(): Promise<void> {
     // 1. Ensure executable permissions.
     await ensureExecutionPermissions();
 
-    // 2. Build the manifest content.
-    const manifest = await createManifestContent();
-
-    // 3. Resolve the system-level manifest path.
+    // 2. Resolve the system-level manifest path and build its content.
     const manifestPath = getSystemManifestPath();
+    const manifest = await createManifestContent(manifestPath);
 
-    // 4. Write a temporary manifest file.
+    // 3. Write a temporary manifest file.
     const tempManifestPath = path.join(os.tmpdir(), `${HOST_NAME}.json`);
     await writeFile(tempManifestPath, JSON.stringify(manifest, null, 2));
 
-    // 5. Detect whether the current process already has elevated permissions.
+    // 4. Detect whether the current process already has elevated permissions.
     const isRoot = process.getuid && process.getuid() === 0; // Unix/Linux/macOS
     const hasAdminRights = process.platform === 'win32' ? isAdmin() : false; // Windows admin detection
     const hasElevatedPermissions = isRoot || hasAdminRights;
@@ -480,7 +476,7 @@ export async function registerWithElevatedPermissions(): Promise<void> {
       throw new Error('Administrator privileges required for system-level installation');
     }
 
-    // 6. Windows-specific step: create the system-level registry entry.
+    // 5. Windows-specific step: create the system-level registry entry.
     if (os.platform() === 'win32') {
       const registryKey = `HKLM\\Software\\Google\\Chrome\\NativeMessagingHosts\\${HOST_NAME}`;
       // reg handles Windows paths correctly, so the path does not need double-escaped backslashes.

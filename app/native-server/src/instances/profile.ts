@@ -78,26 +78,46 @@ function listDirs(dir: string): string[] {
 }
 
 /** Storage files of the extension, newest `.log` files first. */
-function storageFiles(storageDir: string): string[] {
+function storageFiles(storageDir: string): { name: string; mtimeMs: number; size: number }[] {
   let names: string[];
   try {
     names = fs.readdirSync(storageDir).filter((n) => n.endsWith('.log') || n.endsWith('.ldb'));
   } catch {
     return [];
   }
-  const rank = (n: string) => (n.endsWith('.log') ? 0 : 1);
-  return names
-    .map((n) => path.join(storageDir, n))
-    .sort((a, b) => rank(a) - rank(b) || fs.statSync(b).mtimeMs - fs.statSync(a).mtimeMs);
+  const rank = (f: { name: string }) => (f.name.endsWith('.log') ? 0 : 1);
+  const files: { name: string; mtimeMs: number; size: number }[] = [];
+  for (const n of names) {
+    const name = path.join(storageDir, n);
+    const stat = statOrNull(name);
+    if (stat) files.push({ name, mtimeMs: stat.mtimeMs, size: stat.size });
+  }
+  return files.sort((a, b) => rank(a) - rank(b) || b.mtimeMs - a.mtimeMs);
+}
+
+/** Chrome compacts LevelDB while running, so a listed file may be gone a moment later. */
+function statOrNull(file: string): fs.Stats | null {
+  try {
+    return fs.statSync(file);
+  } catch {
+    return null;
+  }
+}
+
+function readOrNull(file: string): Buffer | null {
+  try {
+    return fs.readFileSync(file);
+  } catch {
+    return null;
+  }
 }
 
 function storageContains(storageDir: string, needle: Buffer): boolean {
   let budget = MAX_SCAN_BYTES;
   for (const file of storageFiles(storageDir)) {
-    const size = fs.statSync(file).size;
-    if (size > budget) break;
-    budget -= size;
-    if (fs.readFileSync(file).includes(needle)) return true;
+    if (file.size > budget) break;
+    budget -= file.size;
+    if (readOrNull(file.name)?.includes(needle)) return true;
   }
   return false;
 }

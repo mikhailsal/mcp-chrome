@@ -72,4 +72,23 @@ describe('InstanceRegistration', () => {
     new InstanceRegistration(deps).register({ instanceId: ID }, 12306);
     expect(written[0].profile).toBeUndefined();
   });
+
+  test('a failing delayed write stays inside the timer', () => {
+    jest.useFakeTimers();
+    try {
+      const { deps } = fakeDeps([null, { userDataDir: '/u', profileDir: 'P2' }]);
+      let writes = 0;
+      deps.write = () => {
+        writes++;
+        if (writes > 1) throw new Error('EACCES');
+      };
+      const registration = new InstanceRegistration(deps);
+      registration.register({ instanceId: ID, extensionId: EXT_ID }, 12306);
+      expect(() => jest.advanceTimersByTime(10)).not.toThrow();
+      expect(writes).toBe(2);
+      expect(registration.current()?.profile?.profileDir).toBe('P2');
+    } finally {
+      jest.useRealTimers();
+    }
+  });
 });

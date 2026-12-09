@@ -56,6 +56,25 @@ function instanceIdOf(body: unknown): string | undefined {
   return typeof id === 'string' ? id : undefined;
 }
 
+/** Where a host's HTTP routes live: its MCP URL without the trailing `/mcp`. */
+function hostBase(url: URL): string {
+  return url.origin + url.pathname.replace(/\/mcp\/?$/, '').replace(/\/$/, '');
+}
+
+/** Instance id of the host serving `mcpUrl`, or null when none answers. */
+export async function instanceIdAt(
+  mcpUrl: string,
+  deps: Pick<DiscoveryDeps, 'getJson'> = DEFAULT_DISCOVERY_DEPS,
+): Promise<string | null> {
+  let url: URL;
+  try {
+    url = new URL(mcpUrl);
+  } catch {
+    return null;
+  }
+  return instanceIdOf(await deps.getJson(`${hostBase(url)}/instance`)) ?? null;
+}
+
 function fromRecord(record: InstanceRecord, name: string | undefined): BrowserTarget {
   const shortId = record.instanceId.slice(0, 8);
   return {
@@ -89,13 +108,12 @@ async function probeConfiguredUrl(
   } catch {
     return null;
   }
-  const port = Number(url.port) || 80;
-  if (known.some((t) => t.port === port)) return null;
-  const origin = url.origin;
-  const instance = await deps.getJson(`${origin}/instance`);
-  const id = instanceIdOf(instance);
+  // Known hosts are matched by id: a port number alone may belong to another machine.
+  const port = Number(url.port) || (url.protocol === 'https:' ? 443 : 80);
+  const base = hostBase(url);
+  const id = instanceIdOf(await deps.getJson(`${base}/instance`));
   if (id && known.some((t) => t.id === id)) return null;
-  if (!id && !(await deps.getJson(`${origin}/ping`))) return null;
+  if (!id && !(await deps.getJson(`${base}/ping`))) return null;
   const legacyId = id ?? `port-${port}`;
   return {
     id: legacyId,

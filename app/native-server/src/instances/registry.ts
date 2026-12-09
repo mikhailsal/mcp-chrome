@@ -97,6 +97,15 @@ export function isProcessAlive(pid: number): boolean {
   }
 }
 
+/** Delete a dead host's record, unless a restarted host has just replaced it. */
+function removeIfUnchanged(file: string, raw: string): void {
+  try {
+    if (fs.readFileSync(file, 'utf8') === raw) fs.rmSync(file, { force: true });
+  } catch {
+    // Already gone, or locked (Windows): the next reader tries again.
+  }
+}
+
 /**
  * Read every record. Records of dead processes are deleted and skipped;
  * malformed files are skipped.
@@ -114,15 +123,16 @@ export function readInstanceRecords(
   const records: InstanceRecord[] = [];
   for (const name of names) {
     const file = path.join(dir, name);
-    let record: InstanceRecord | null = null;
+    let raw: string;
     try {
-      record = parseInstanceRecord(fs.readFileSync(file, 'utf8'));
+      raw = fs.readFileSync(file, 'utf8');
     } catch {
       continue;
     }
+    const record = parseInstanceRecord(raw);
     if (!record) continue;
     if (!isAlive(record.pid)) {
-      fs.rmSync(file, { force: true });
+      removeIfUnchanged(file, raw);
       continue;
     }
     records.push(record);

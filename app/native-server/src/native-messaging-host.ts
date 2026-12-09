@@ -4,7 +4,11 @@ import { v4 as uuidv4 } from 'uuid';
 import { NativeMessageType } from 'chrome-mcp-shared';
 import { TIMEOUTS } from './constant';
 import fileHandler from './file-handler';
-import { identityFromStartPayload, InstanceRegistration } from './instances/host-registration';
+import {
+  identityFromStartPayload,
+  InstanceRegistration,
+  type HostIdentity,
+} from './instances/host-registration';
 import type { InstanceRecord } from './instances/registry';
 
 interface PendingRequest {
@@ -248,14 +252,27 @@ export class NativeMessagingHost {
 
       const requestedPort = Number(payload?.port) || 12306;
       const port = await this.associatedServer.start(requestedPort, this);
-      const record = this.registration.register(identityFromStartPayload(payload), port);
+      const identity = identityFromStartPayload(payload);
+      this.registerInstance(identity, port);
 
       this.sendMessage({
         type: NativeMessageType.SERVER_STARTED,
-        payload: { port, instanceId: record.instanceId },
+        payload: { port, instanceId: identity.instanceId },
       });
     } catch (error: any) {
       this.sendError(`Failed to start server: ${error.message}`);
+    }
+  }
+
+  /**
+   * The server is already listening, so a registry that cannot be written
+   * only hides this browser from MCP clients; it does not fail the start.
+   */
+  private registerInstance(identity: HostIdentity, port: number): void {
+    try {
+      this.registration.register(identity, port);
+    } catch (error) {
+      process.stderr.write(`Instance registry not written: ${String(error)}\n`);
     }
   }
 

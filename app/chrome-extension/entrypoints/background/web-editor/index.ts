@@ -1,5 +1,5 @@
 import { BACKGROUND_MESSAGE_TYPES } from '@/common/message-types';
-import { getServerPort } from '@/common/server-port';
+import { requireServerPort } from '@/common/server-port';
 import {
   WEB_EDITOR_V2_ACTIONS,
   WEB_EDITOR_V1_ACTIONS,
@@ -1008,7 +1008,7 @@ export function initWebEditorListeners(): void {
 
             // Read server port and selected project
             const stored = await chrome.storage.local.get(['agent-selected-project-id']);
-            const port = await getServerPort();
+            const port = await requireServerPort();
             const projectId = stored['agent-selected-project-id'];
 
             if (!projectId || typeof projectId !== 'string') {
@@ -1219,9 +1219,8 @@ export function initWebEditorListeners(): void {
           const senderTabId = (_sender as chrome.runtime.MessageSender)?.tab?.id;
           const senderWindowId = (_sender as chrome.runtime.MessageSender)?.tab?.windowId;
 
-          // Read storage for server port and selected session
+          // Read the selected session from storage
           const stored = await chrome.storage.local.get([STORAGE_KEY_SELECTED_SESSION]);
-          const port = await getServerPort();
 
           const sessionId = normalizeString(stored?.[STORAGE_KEY_SELECTED_SESSION]).trim();
 
@@ -1244,6 +1243,7 @@ export function initWebEditorListeners(): void {
             return;
           }
 
+          const port = await requireServerPort();
           // Hydrate payload with tabId
           const hydratedPayload: WebEditorApplyBatchPayload =
             typeof senderTabId === 'number' ? { ...payload, tabId: senderTabId } : payload;
@@ -1472,7 +1472,7 @@ export function initWebEditorListeners(): void {
             typeof senderTabId === 'number' ? `web-editor-${senderTabId}` : 'web-editor';
 
           const stored = await chrome.storage.local.get(['agent-selected-project-id']);
-          const port = await getServerPort();
+          const port = await requireServerPort();
 
           const projectId = normalizeString(stored?.['agent-selected-project-id']).trim() || '';
 
@@ -1569,7 +1569,7 @@ export function initWebEditorListeners(): void {
           }
 
           // Get server port
-          const port = await getServerPort();
+          const port = await requireServerPort();
 
           try {
             // Call cancel API

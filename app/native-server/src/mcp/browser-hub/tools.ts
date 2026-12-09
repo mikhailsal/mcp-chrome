@@ -2,6 +2,7 @@
  * MCP tool definitions added by the browser hub.
  */
 import type { Tool } from '@modelcontextprotocol/sdk/types.js';
+import { RoutingError } from './router';
 
 export const HUB_TOOL_NAMES = {
   LIST: 'list_browsers',
@@ -58,5 +59,12 @@ export function splitBrowserArg(args: Record<string, unknown>): {
   rest: Record<string, unknown>;
 } {
   const { [BROWSER_ARG]: browser, ...rest } = args;
-  return { browser: typeof browser === 'string' && browser.trim() ? browser : undefined, rest };
+  if (browser === undefined || browser === null) return { rest };
+  // A malformed choice must not fall through to the default browser.
+  if (typeof browser !== 'string' || !browser.trim()) {
+    throw new RoutingError(
+      '"browser" must be an id or name from list_browsers. Omit it to use the selected browser.',
+    );
+  }
+  return { browser, rest };
 }

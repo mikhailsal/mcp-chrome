@@ -7,12 +7,12 @@
  * - the store extension id;
  * - ids from CHROME_MCP_EXTENSION_IDS (comma separated);
  * - the unpacked builds of this checkout, when run from a repository;
- * - whatever the existing manifests already allow.
+ * - whatever the manifest being rewritten already allows. Other manifests
+ *   (another browser, the system-wide one) are never merged in.
  */
 import * as crypto from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
-import { getAllBrowserConfigs } from './browser-config';
 import { EXTENSION_ID } from './constant';
 
 export const EXTENSION_IDS_ENV = 'CHROME_MCP_EXTENSION_IDS';
@@ -52,12 +52,7 @@ function existingOrigins(manifestPaths: string[]): string[] {
   return origins;
 }
 
-export function collectAllowedOrigins(
-  manifestPaths: string[] = getAllBrowserConfigs().flatMap((c) => [
-    c.userManifestPath,
-    c.systemManifestPath,
-  ]),
-): string[] {
+export function collectAllowedOrigins(manifestPaths: string[]): string[] {
   const envIds = (process.env[EXTENSION_IDS_ENV] || '').split(',').map((s) => s.trim());
   const ids = [EXTENSION_ID, ...envIds, ...checkoutBuildIds()].filter((id) =>
     EXTENSION_ID_RE.test(id),

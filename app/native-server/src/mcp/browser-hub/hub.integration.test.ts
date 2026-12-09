@@ -71,7 +71,11 @@ async function handleMcp(
   await transport.handleRequest(req, res, body ? JSON.parse(body) : undefined);
 }
 
-async function startFakeHost(instanceId: string, label: string): Promise<FakeHost> {
+async function startFakeHost(
+  instanceId: string,
+  label: string,
+  opts: { failMcp?: boolean } = {},
+): Promise<FakeHost> {
   const host = { instanceId, port: 0, calls: [] } as unknown as FakeHost;
   const server = http.createServer((req, res) => {
     if (req.url === '/instance' && instanceId) {
@@ -80,6 +84,8 @@ async function startFakeHost(instanceId: string, label: string): Promise<FakeHos
     } else if (req.url === '/ping') {
       res.writeHead(200, { 'content-type': 'application/json' });
       res.end(JSON.stringify({ status: 'ok', message: 'pong' }));
+    } else if (req.url?.startsWith('/mcp') && opts.failMcp) {
+      res.writeHead(500).end('boom');
     } else if (req.url?.startsWith('/mcp')) {
       void handleMcp(host, label, req, res);
     } else {
@@ -228,7 +234,6 @@ describe('browser hub with two browsers: routing', () => {
   test('tells the agent when the selected browser closes', async () => {
     await ctx.hub.callTool('select_browser', { browser: 'Work' });
     await ctx.work.close();
-    await new Promise((resolve) => setTimeout(resolve, 2100)); // let the discovery cache expire
     const result = await ctx.hub.callTool('chrome_navigate', { url: 'https://x.test/' });
     expect(result.isError).toBe(true);
     expect(textOf(result)).toMatch(/no longer connected/);
@@ -253,6 +258,76 @@ describe('browser hub with a host that predates the registry', () => {
       await hub.close();
     } finally {
       await legacy.close();
+      delete process.env[STATE_DIR_ENV];
+      fs.rmSync(stateDir, { recursive: true, force: true });
+    }
+  });
+});
+
+/*
+ * Value: protects=agent-facing answers when no browser is connected or select_browser gets bad input;
+ * fails_when=these paths throw, return success, or hide the hint to open Chrome;
+ * why_new=only connected-browser flows were covered; seam=none; no_claim=a host whose MCP endpoint fails
+ */
+describe('browser hub with no browser connected', () => {
+  const ctx = {} as { stateDir: string; hub: BrowserHub };
+  beforeAll(() => {
+    ctx.stateDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mcp-hub-none-'));
+    process.env[STATE_DIR_ENV] = ctx.stateDir;
+    ctx.hub = createBrowserHub({});
+  });
+  afterAll(async () => {
+    await ctx.hub.close();
+    delete process.env[STATE_DIR_ENV];
+    fs.rmSync(ctx.stateDir, { recursive: true, force: true });
+  });
+
+  test('list_browsers returns an empty list with a hint', async () => {
+    const listed = JSON.parse(textOf(await ctx.hub.callTool('list_browsers', {})));
+    expect(listed.browsers).toEqual([]);
+    expect(listed.hint).toMatch(/No browser is connected/);
+  });
+
+  test('tools and select_browser report errors instead of throwing', async () => {
+    const tool = await ctx.hub.callTool('chrome_navigate', { url: 'https://x.test/' });
+    expect(tool.isError).toBe(true);
+    expect(textOf(tool)).toMatch(/No browser is connected/);
+    const missing = await ctx.hub.callTool('select_browser', {});
+    expect(missing.isError).toBe(true);
+    expect(textOf(missing)).toMatch(/Pass "browser"/);
+    const unknown = await ctx.hub.callTool('select_browser', { browser: 'nope' });
+    expect(unknown.isError).toBe(true);
+    expect(textOf(unknown)).toMatch(/No connected browser matches "nope". Connected: none/);
+  });
+});
+
+/*
+ * Value: protects=list_browsers still lists healthy browsers when one host answers /instance but its MCP endpoint fails;
+ * fails_when=the broken host aborts the list, vanishes without error, or hides the working browser;
+ * why_new=no test made a registered host's /mcp fail during listing; seam=none; no_claim=timeout of a hung host
+ */
+describe('browser hub with one broken host', () => {
+  test('list_browsers reports an error for it and lists the others', async () => {
+    const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mcp-hub-broken-'));
+    process.env[STATE_DIR_ENV] = stateDir;
+    const userDataDir = path.join(stateDir, 'chrome');
+    writeLocalState(userDataDir);
+    const good = await startFakeHost(ID_1, 'personal');
+    const bad = await startFakeHost(ID_2, 'work', { failMcp: true });
+    register(good, 'Default', '2026-11-25T10:00:00.000Z', userDataDir);
+    register(bad, 'Profile 2', '2026-11-25T10:05:00.000Z', userDataDir);
+    const hub = createBrowserHub({});
+    try {
+      const listed = JSON.parse(textOf(await hub.callTool('list_browsers', {})));
+      expect(listed.browsers).toHaveLength(2);
+      expect(listed.browsers[0]).toMatchObject({ id: 'aaaa1111', tabs: 2 });
+      expect(listed.browsers[1]).toMatchObject({ id: 'bbbb2222', name: 'Work' });
+      expect(typeof listed.browsers[1].error).toBe('string');
+      expect(listed.browsers[1].error).not.toBe('');
+    } finally {
+      await hub.close();
+      await good.close();
+      await bad.close();
       delete process.env[STATE_DIR_ENV];
       fs.rmSync(stateDir, { recursive: true, force: true });
     }

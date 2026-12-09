@@ -13,7 +13,7 @@ import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import * as fs from 'fs';
 import * as path from 'path';
-import { discoverBrowsers } from './browser-hub/discovery';
+import { discoverBrowsers, instanceIdAt } from './browser-hub/discovery';
 import { BrowserHub } from './browser-hub/hub';
 import { BrowserRouter } from './browser-hub/router';
 
@@ -45,10 +45,10 @@ const loadConfiguredUrl = (): string | undefined => {
   }
 };
 
-const connectClient = async (url: string): Promise<Client> => {
+const connectClient = async (url: string, timeoutMs: number): Promise<Client> => {
   log('info', `Connecting to browser host: ${url}`);
   const client = new Client({ name: 'Mcp Chrome Proxy', version: '1.0.0' }, { capabilities: {} });
-  await client.connect(new StreamableHTTPClientTransport(new URL(url), {}));
+  await client.connect(new StreamableHTTPClientTransport(new URL(url), {}), { timeout: timeoutMs });
   return client;
 };
 
@@ -59,6 +59,7 @@ export const createBrowserHub = (
   const router = new BrowserRouter({
     discover: () => discoverBrowsers(options.configuredUrl),
     connect: connectClient,
+    instanceIdAt: (url) => instanceIdAt(url),
   });
   return new BrowserHub(router, { callTimeoutMs: CALL_TIMEOUT_MS, listTimeoutMs: LIST_TIMEOUT_MS });
 };
