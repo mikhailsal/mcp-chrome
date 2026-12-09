@@ -95,5 +95,6 @@ describe('native host start and stop', () => {
     expect(sent).toEqual([
       { type: NativeMessageType.SERVER_STARTED, payload: { port: 12306, instanceId: ID } },
     ]);
+    await send({ type: NativeMessageType.STOP }); // ends the registry retries
   });
 });

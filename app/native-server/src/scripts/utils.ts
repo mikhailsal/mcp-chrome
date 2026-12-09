@@ -4,7 +4,7 @@ import os from 'os';
 import { execSync } from 'child_process';
 import { promisify } from 'util';
 import { COMMAND_NAME, DESCRIPTION, HOST_NAME } from './constant';
-import { collectAllowedOrigins } from './allowed-origins';
+import { collectAllowedOrigins, originSources } from './allowed-origins';
 import { BrowserType, getBrowserConfig, detectInstalledBrowsers } from './browser-config';
 
 export const access = promisify(fs.access);
@@ -233,7 +233,7 @@ async function ensureWindowsFilePermissions(packageDistDir: string): Promise<voi
   }
 }
 
-/** Manifest for `manifestPath`; keeps that file's allowed origins, never another manifest's. */
+/** Manifest for `manifestPath`; keeps the allowed origins of the files `originSources` names. */
 export async function createManifestContent(manifestPath: string): Promise<any> {
   const mainPath = await getMainPath();
 
@@ -242,7 +242,7 @@ export async function createManifestContent(manifestPath: string): Promise<any> 
     description: DESCRIPTION,
     path: mainPath, // Node.js executable path
     type: 'stdio',
-    allowed_origins: collectAllowedOrigins([manifestPath]),
+    allowed_origins: collectAllowedOrigins(originSources(manifestPath)),
   };
 }
 

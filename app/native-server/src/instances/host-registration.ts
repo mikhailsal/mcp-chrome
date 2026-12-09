@@ -45,7 +45,10 @@ export interface RegistrationDeps {
   write: (record: InstanceRecord) => void;
   remove: (instanceId: string) => void;
   findProfile: (marker: string, extensionId: string) => ProfileLocation | null;
-  /** Delays for re-checking the profile when Chrome had not flushed storage yet. */
+  /**
+   * Delays between retries of a failed registry write, and of the profile
+   * lookup when Chrome had not flushed storage yet.
+   */
   retryDelaysMs: number[];
 }
 
@@ -58,10 +61,12 @@ const DEFAULT_DEPS: RegistrationDeps = {
 
 export class InstanceRegistration {
   private record: InstanceRecord | null = null;
+  private written = false;
   private retryTimer: NodeJS.Timeout | null = null;
 
   constructor(private readonly deps: RegistrationDeps = DEFAULT_DEPS) {}
 
+  /** Never throws: the server already listens, and a missing record only hides it from discovery. */
   register(identity: HostIdentity, port: number): InstanceRecord {
     this.unregister();
     const profile = this.lookupProfile(identity);
@@ -74,8 +79,8 @@ export class InstanceRegistration {
       extensionId: identity.extensionId,
       profile: profile ?? undefined,
     };
-    this.deps.write(this.record);
-    if (!profile && identity.extensionId) this.scheduleProfileRetry(0);
+    this.written = this.write(this.record);
+    if (!this.written || this.missingProfile()) this.scheduleRetry(0);
     return this.record;
   }
 
@@ -99,21 +104,34 @@ export class InstanceRegistration {
     }
   }
 
-  private scheduleProfileRetry(attempt: number): void {
+  /** A profile can still be found for a record of a known extension. */
+  private missingProfile(): boolean {
+    return !!this.record && !this.record.profile && !!this.record.extensionId;
+  }
+
+  private write(record: InstanceRecord): boolean {
+    try {
+      this.deps.write(record);
+      return true;
+    } catch (error) {
+      process.stderr.write(`Instance registry not written: ${String(error)}\n`);
+      return false;
+    }
+  }
+
+  private scheduleRetry(attempt: number): void {
     const delay = this.deps.retryDelaysMs[attempt];
     if (delay === undefined) return;
     this.retryTimer = setTimeout(() => {
       this.retryTimer = null;
-      const record = this.record;
-      if (!record) return;
-      const profile = this.lookupProfile(record);
-      if (!profile) return this.scheduleProfileRetry(attempt + 1);
-      this.record = { ...record, profile };
-      try {
-        this.deps.write(this.record);
-      } catch {
-        // The record without the profile stays; a throw here would crash the host.
+      if (!this.record) return;
+      const profile = this.missingProfile() ? this.lookupProfile(this.record) : null;
+      if (profile) {
+        this.record = { ...this.record, profile };
+        this.written = false;
       }
+      if (!this.written) this.written = this.write(this.record);
+      if (!this.written || this.missingProfile()) this.scheduleRetry(attempt + 1);
     }, delay);
     this.retryTimer.unref?.();
   }

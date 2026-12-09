@@ -1,5 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { getReconnectDelayMs } from '@/entrypoints/background/native-host-reconnect';
+import {
+  getReconnectDelayMs,
+  statusAfterLoad,
+} from '@/entrypoints/background/native-host-reconnect';
 
 describe('getReconnectDelayMs', () => {
   afterEach(() => vi.restoreAllMocks());
@@ -21,5 +24,21 @@ describe('getReconnectDelayMs', () => {
     expect(getReconnectDelayMs(0)).toBe(350);
     vi.spyOn(Math, 'random').mockReturnValue(0.999999);
     expect(getReconnectDelayMs(0)).toBe(650);
+  });
+});
+
+describe('statusAfterLoad', () => {
+  const stopped = { isRunning: false, lastUpdated: 1 };
+
+  it('treats a stored running server as stopped and keeps its port', () => {
+    const stored = { isRunning: true, port: 12307, lastUpdated: 0 };
+    expect(statusAfterLoad(stored, stopped)).toEqual({ ...stored, isRunning: false });
+  });
+
+  it('keeps a SERVER_STARTED that arrived before the load', () => {
+    const started = { isRunning: true, port: 12308, lastUpdated: 2 };
+    expect(statusAfterLoad({ isRunning: true, port: 12307, lastUpdated: 0 }, started)).toBe(
+      started,
+    );
   });
 });

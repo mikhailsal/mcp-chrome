@@ -97,12 +97,33 @@ export function isProcessAlive(pid: number): boolean {
   }
 }
 
-/** Delete a dead host's record, unless a restarted host has just replaced it. */
+/**
+ * Delete a dead host's record, unless a restarted host has replaced it. The
+ * file is moved aside first: a replacement written after that stays in place,
+ * and one written before it is the file moved aside, so it goes back.
+ */
 function removeIfUnchanged(file: string, raw: string): void {
+  const aside = `${file}.${process.pid}.stale`;
   try {
-    if (fs.readFileSync(file, 'utf8') === raw) fs.rmSync(file, { force: true });
+    fs.renameSync(file, aside);
   } catch {
-    // Already gone, or locked (Windows): the next reader tries again.
+    return; // Already gone, or locked (Windows): the next reader tries again.
+  }
+  try {
+    if (fs.readFileSync(aside, 'utf8') !== raw) restoreRecord(aside, file);
+  } catch {
+    // Discovery must not throw over one record; the next reader tries again.
+  } finally {
+    fs.rmSync(aside, { force: true });
+  }
+}
+
+/** Put a moved-aside record back, unless an even newer one holds the name. */
+function restoreRecord(aside: string, file: string): void {
+  try {
+    fs.linkSync(aside, file);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'EEXIST') fs.renameSync(aside, file);
   }
 }
 

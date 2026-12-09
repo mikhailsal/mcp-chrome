@@ -248,3 +248,52 @@ describe('BrowserRouter sessions', () => {
     expect(seen).toEqual([1000, 800, 1000, 700, 500]);
   });
 });
+
+/*
+ * Value: protects=a session never binds to a profile that took the port mid-open, and no call runs after its deadline;
+ * fails_when=the identity is checked only before connect, a joining caller waits on another call's deadline, or an expired call is sent;
+ * why_new=pass 2 review (Codex) found both gaps; seam=RouterDeps; no_claim=real network transport
+ */
+describe('BrowserRouter deadlines and identity', () => {
+  test('drops a session that another browser answered while it opened', async () => {
+    const ids = [A.id, B.id];
+    const opened = fakeClient();
+    const r = new BrowserRouter({
+      discover: async () => [A, B],
+      connect: async () => opened.client,
+      instanceIdAt: async () => ids.shift() ?? null,
+    });
+    await expect(r.callTool(A, 'x', {}, 1000)).rejects.toThrow(/no browser \[aaaa1111\]/);
+    expect(opened.state.closed).toBe(1);
+    expect(opened.state.calls).toBe(0);
+  });
+
+  test('a caller that joins a slow attempt keeps its own deadline', async () => {
+    let release: ((client: Client) => void) | undefined;
+    const slow = fakeClient();
+    const r = new BrowserRouter({
+      discover: async () => [A],
+      connect: () => new Promise<Client>((resolve) => (release = resolve)),
+    });
+    const first = r.callTool(A, 'x', {}, 10_000);
+    await expect(r.callTool(A, 'x', {}, 20)).rejects.toThrow(/timed out/);
+    release?.(slow.client);
+    await expect(first).resolves.toMatchObject({ content: [{ text: 'ok' }] });
+    expect(slow.state.calls).toBe(1);
+  });
+
+  test('a call whose time ran out while connecting is not sent', async () => {
+    let now = 0;
+    const late = fakeClient();
+    const r = new BrowserRouter({
+      discover: async () => [A],
+      connect: async () => {
+        now += 1500;
+        return late.client;
+      },
+      now: () => now,
+    });
+    await expect(r.callTool(A, 'x', {}, 1000)).rejects.toThrow(/timed out/);
+    expect(late.state.calls).toBe(0);
+  });
+});

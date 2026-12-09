@@ -9,7 +9,7 @@
  *   tool never runs in a profile the agent did not mean.
  */
 import type { Client } from '@modelcontextprotocol/sdk/client/index.js';
-import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
+import { ErrorCode, McpError, type CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import type { BrowserTarget } from './discovery';
 
 export class RoutingError extends Error {}
@@ -19,14 +19,27 @@ export interface RouterDeps {
   /** Open an MCP client session to a native host within `timeoutMs`. */
   connect: (url: string, timeoutMs: number) => Promise<Client>;
   /**
-   * Instance id of the host answering at `url`, or null. Checked before each
-   * new session, because another profile's host may have taken the port.
+   * Instance id of the host answering at `url`, or null. Checked before and
+   * after each new session opens, because another profile's host may have
+   * taken the port.
    */
   instanceIdAt?: (url: string) => Promise<string | null>;
   now?: () => number;
 }
 
 const CACHE_MS = 2000;
+
+/** `promise`, or a timeout error once `ms` pass; the caller stops waiting, the work goes on. */
+function withDeadline<T>(promise: Promise<T>, ms: number): Promise<T> {
+  let timer: NodeJS.Timeout | undefined;
+  const expired = new Promise<never>((_, reject) => {
+    timer = setTimeout(
+      () => reject(new McpError(ErrorCode.RequestTimeout, 'Request timed out')),
+      ms,
+    );
+  });
+  return Promise.race([promise, expired]).finally(() => clearTimeout(timer));
+}
 
 export function describeTargets(targets: BrowserTarget[]): string {
   return targets
@@ -127,6 +140,8 @@ export class BrowserRouter {
     const left = () => Math.max(1, deadline - this.now());
     try {
       const client = await this.clientFor(target, left);
+      // A call whose time ran out while connecting must not run late.
+      if (this.now() >= deadline) throw new McpError(ErrorCode.RequestTimeout, 'Request timed out');
       return (await client.callTool({ name, arguments: args }, undefined, {
         timeout: left(),
       })) as CallToolResult;
@@ -160,18 +175,29 @@ export class BrowserRouter {
       opening = this.open(target, left).finally(() => this.opening.delete(target.id));
       this.opening.set(target.id, opening);
     }
-    return opening;
+    // A caller that joined another call's attempt still keeps its own deadline.
+    return withDeadline(opening, left());
   }
 
   private async open(target: BrowserTarget, left: () => number): Promise<Client> {
     await this.drop(target.id);
-    if (!target.legacy && this.deps.instanceIdAt) {
-      const id = await this.deps.instanceIdAt(target.url);
-      if (id !== target.id) throw new Error(`no browser [${target.shortId}] at ${target.url}`);
-    }
+    await this.checkIdentity(target);
     const client = await this.deps.connect(target.url, left());
+    try {
+      // Again: the port may have changed hands while the session opened.
+      await this.checkIdentity(target);
+    } catch (error) {
+      await client.close().catch(() => {});
+      throw error;
+    }
     this.connections.set(target.id, { url: target.url, client });
     return client;
+  }
+
+  private async checkIdentity(target: BrowserTarget): Promise<void> {
+    if (target.legacy || !this.deps.instanceIdAt) return;
+    const id = await this.deps.instanceIdAt(target.url);
+    if (id !== target.id) throw new Error(`no browser [${target.shortId}] at ${target.url}`);
   }
 
   /** Close every open client session. */

@@ -53,7 +53,7 @@ Choose the browser the other tools use for the rest of the session.
 
 ### The `browser` argument
 
-Every other tool accepts an optional `browser` string with the same values as `select_browser`. It overrides the selection for that one call. With a single connected browser neither the argument nor the selection is needed. An empty or non-string `browser` is an error rather than a fallback to the selected browser.
+Every other tool accepts an optional `browser` string with the same values as `select_browser`. It overrides the selection for that one call. With a single connected browser neither the argument nor the selection is needed. An empty string or a value of another type is an error rather than a fallback to the selected browser. `null` counts as omitted, since clients with strict function calling send it for unset fields.
 
 ## 📊 Browser Management
 

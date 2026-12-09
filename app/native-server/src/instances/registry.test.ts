@@ -1,5 +1,6 @@
-import { afterEach, beforeEach, describe, expect, test } from '@jest/globals';
+import { afterEach, beforeEach, describe, expect, jest, test } from '@jest/globals';
 import * as fs from 'fs';
+import fsReal from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { getInstancesDir, STATE_DIR_ENV } from './paths';
@@ -63,6 +64,20 @@ describe('instance registry', () => {
     };
     expect(readInstanceRecords(isAlive)).toEqual([]);
     expect(readInstanceRecords()).toEqual([{ ...restarted, extensionId: undefined }]);
+  });
+
+  test('keeps a record that a restarted host wrote after cleanup moved the old one aside', () => {
+    writeInstanceRecord(record({ pid: 999999 }));
+    const restarted = record({ port: 12311 });
+    const rename = fsReal.renameSync;
+    const spy = jest.spyOn(fsReal, 'renameSync').mockImplementationOnce((from, to) => {
+      rename(from, to); // the dead record moves aside, then the host writes its new one
+      writeInstanceRecord(restarted);
+    });
+    expect(readInstanceRecords((pid) => pid !== 999999)).toEqual([]);
+    spy.mockRestore();
+    expect(readInstanceRecords()).toEqual([{ ...restarted, extensionId: undefined }]);
+    expect(fs.readdirSync(getInstancesDir())).toEqual([`${ID_A}.json`]);
   });
 
   test('deletes records of dead processes', () => {

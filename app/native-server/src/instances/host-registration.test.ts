@@ -72,9 +72,37 @@ describe('InstanceRegistration', () => {
     new InstanceRegistration(deps).register({ instanceId: ID }, 12306);
     expect(written[0].profile).toBeUndefined();
   });
+});
+
+describe('InstanceRegistration retries', () => {
+  test('retries a registry write that failed', () => {
+    jest.useFakeTimers();
+    jest.spyOn(process.stderr, 'write').mockImplementation(() => true);
+    try {
+      const { deps, written } = fakeDeps([{ userDataDir: '/u', profileDir: 'Default' }]);
+      let failures = 2;
+      deps.write = (r) => {
+        if (failures-- > 0) throw new Error('EACCES');
+        written.push(r);
+      };
+      const registration = new InstanceRegistration(deps);
+      expect(() =>
+        registration.register({ instanceId: ID, extensionId: EXT_ID }, 12307),
+      ).not.toThrow();
+      jest.advanceTimersByTime(10);
+      expect(written).toHaveLength(0);
+      jest.advanceTimersByTime(20);
+      expect(written).toHaveLength(1);
+      expect(written[0]).toMatchObject({ port: 12307, profile: { profileDir: 'Default' } });
+    } finally {
+      jest.useRealTimers();
+      jest.restoreAllMocks();
+    }
+  });
 
   test('a failing delayed write stays inside the timer', () => {
     jest.useFakeTimers();
+    jest.spyOn(process.stderr, 'write').mockImplementation(() => true);
     try {
       const { deps } = fakeDeps([null, { userDataDir: '/u', profileDir: 'P2' }]);
       let writes = 0;
@@ -87,8 +115,10 @@ describe('InstanceRegistration', () => {
       expect(() => jest.advanceTimersByTime(10)).not.toThrow();
       expect(writes).toBe(2);
       expect(registration.current()?.profile?.profileDir).toBe('P2');
+      registration.unregister();
     } finally {
       jest.useRealTimers();
+      jest.restoreAllMocks();
     }
   });
 });

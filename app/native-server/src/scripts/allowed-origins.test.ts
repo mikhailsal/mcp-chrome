@@ -108,3 +108,32 @@ describe('registration manifest', () => {
     expect(origins).toContain(`chrome-extension://${unpackedExtensionId(dir)}/`);
   });
 });
+
+describe('manifest origin sources', () => {
+  test("keeps the same browser's system-wide origins in its user manifest, never the reverse", async () => {
+    const config = getBrowserConfig(BrowserType.CHROME);
+    const inside = path.relative(os.homedir(), config.userManifestPath);
+    expect(inside.startsWith('..') || path.isAbsolute(inside)).toBe(false);
+    const system = 'chrome-extension://eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee/';
+    const user = 'chrome-extension://ffffffffffffffffffffffffffffffff/';
+    // The system-wide manifest is only read, through a stub: tests never touch /etc.
+    const realRead = fsReal.readFileSync;
+    const read = jest
+      .spyOn(fsReal, 'readFileSync')
+      .mockImplementation(((file: string, options: never) =>
+        file === config.systemManifestPath
+          ? JSON.stringify({ allowed_origins: [system] })
+          : realRead(file, options)) as typeof fsReal.readFileSync);
+    try {
+      fs.mkdirSync(path.dirname(config.userManifestPath), { recursive: true });
+      fs.writeFileSync(config.userManifestPath, JSON.stringify({ allowed_origins: [user] }));
+      const userManifest = await createManifestContent(config.userManifestPath);
+      expect(userManifest.allowed_origins).toEqual(expect.arrayContaining([system, user]));
+      const systemManifest = await createManifestContent(config.systemManifestPath);
+      expect(systemManifest.allowed_origins).toContain(system);
+      expect(systemManifest.allowed_origins).not.toContain(user);
+    } finally {
+      read.mockRestore();
+    }
+  });
+});

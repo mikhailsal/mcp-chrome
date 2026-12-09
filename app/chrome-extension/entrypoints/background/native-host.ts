@@ -5,7 +5,7 @@ import { handleCallTool } from './tools';
 import { listPublished, getFlow } from './record-replay/flow-store';
 import { acquireKeepalive } from './keepalive-manager';
 import { prepareInstanceHello, type InstanceHello } from './instance-identity';
-import { getReconnectDelayMs, normalizePort } from './native-host-reconnect';
+import { getReconnectDelayMs, normalizePort, statusAfterLoad } from './native-host-reconnect';
 
 const LOG_PREFIX = '[NativeHost]';
 
@@ -36,9 +36,7 @@ let currentServerStatus: ServerStatus = {
   lastUpdated: Date.now(),
 };
 
-/**
- * Save server status to chrome.storage
- */
+/** Save server status to chrome.storage */
 async function saveServerStatus(status: ServerStatus): Promise<void> {
   try {
     await chrome.storage.local.set({ [STORAGE_KEYS.SERVER_STATUS]: status });
@@ -47,9 +45,7 @@ async function saveServerStatus(status: ServerStatus): Promise<void> {
   }
 }
 
-/**
- * Load server status from chrome.storage
- */
+/** Load server status from chrome.storage */
 async function loadServerStatus(): Promise<ServerStatus> {
   try {
     const result = await chrome.storage.local.get([STORAGE_KEYS.SERVER_STATUS]);
@@ -442,11 +438,11 @@ export const initNativeHostListener = () => {
   // Initialize server status from storage
   loadServerStatus()
     .then((status) => {
-      currentServerStatus = status;
+      const stale = status.isRunning && !currentServerStatus.isRunning;
+      currentServerStatus = statusAfterLoad(status, currentServerStatus);
+      if (stale) void saveServerStatus(currentServerStatus);
     })
-    .catch((error) => {
-      console.error(ERROR_MESSAGES.SERVER_STATUS_LOAD_FAILED, error);
-    });
+    .catch((error) => console.error(ERROR_MESSAGES.SERVER_STATUS_LOAD_FAILED, error));
 
   // Auto-connect on SW activation (covers SW restart after idle termination)
   void ensureNativeConnected('sw_startup').catch(() => {});

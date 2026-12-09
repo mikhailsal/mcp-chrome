@@ -2,7 +2,7 @@
   "$comment": "Size exceptions with their recorded size. They may shrink, never grow. Run `pnpm check:size --shrink` after making one smaller.",
   "files": {
     "app/chrome-extension/common/web-editor-types.ts": 539,
-    "app/chrome-extension/entrypoints/background/native-host.ts": 598,
+    "app/chrome-extension/entrypoints/background/native-host.ts": 594,
     "app/chrome-extension/entrypoints/background/quick-panel/agent-handler.ts": 760,
     "app/chrome-extension/entrypoints/background/record-replay-v3/engine/kernel/runner.ts": 893,
     "app/chrome-extension/entrypoints/background/record-replay-v3/engine/transport/rpc-server.ts": 1168,

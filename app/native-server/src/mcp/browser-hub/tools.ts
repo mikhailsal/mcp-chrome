@@ -59,6 +59,7 @@ export function splitBrowserArg(args: Record<string, unknown>): {
   rest: Record<string, unknown>;
 } {
   const { [BROWSER_ARG]: browser, ...rest } = args;
+  // Clients with strict function calling send null for an unset optional field.
   if (browser === undefined || browser === null) return { rest };
   // A malformed choice must not fall through to the default browser.
   if (typeof browser !== 'string' || !browser.trim()) {

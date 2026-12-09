@@ -96,6 +96,12 @@ async function confirmRecords(deps: DiscoveryDeps): Promise<BrowserTarget[]> {
     .map((record) => fromRecord(record, deps.profileName(record)));
 }
 
+/** Liveness at the host's base path, else at the origin, where some proxies keep /ping. */
+async function answersPing(url: URL, base: string, deps: DiscoveryDeps): Promise<boolean> {
+  if (await deps.getJson(`${base}/ping`)) return true;
+  return base !== url.origin && Boolean(await deps.getJson(`${url.origin}/ping`));
+}
+
 /** A host listening on the configured URL that did not register itself. */
 async function probeConfiguredUrl(
   configuredUrl: string,
@@ -113,7 +119,8 @@ async function probeConfiguredUrl(
   const base = hostBase(url);
   const id = instanceIdOf(await deps.getJson(`${base}/instance`));
   if (id && known.some((t) => t.id === id)) return null;
-  if (!id && !(await deps.getJson(`${base}/ping`))) return null;
+  // Identity is read only under the MCP path; the origin may serve another host.
+  if (!id && !(await answersPing(url, base, deps))) return null;
   const legacyId = id ?? `port-${port}`;
   return {
     id: legacyId,

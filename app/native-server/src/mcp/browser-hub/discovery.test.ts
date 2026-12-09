@@ -85,6 +85,20 @@ describe('discoverBrowsers', () => {
     );
     expect(found).toEqual([expect.objectContaining({ id: 'port-443', port: 443, legacy: true })]);
   });
+
+  test('accepts a proxy that answers /ping at its origin only', async () => {
+    const found = await discoverBrowsers(
+      'https://proxy.test/bridge/mcp',
+      deps([], { 'https://proxy.test/ping': { status: 'ok' } }),
+    );
+    expect(found).toEqual([
+      expect.objectContaining({
+        id: 'port-443',
+        url: 'https://proxy.test/bridge/mcp',
+        legacy: true,
+      }),
+    ]);
+  });
 });
 
 describe('instanceIdAt', () => {

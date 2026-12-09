@@ -28,3 +28,13 @@ export function getReconnectDelayMs(attempt: number): number {
   const delay = Math.min(RECONNECT_BASE_DELAY_MS * Math.pow(2, attempt), RECONNECT_MAX_DELAY_MS);
   return withJitter(delay);
 }
+
+/**
+ * Server status once the stored one has loaded at service worker start. The
+ * host of an earlier worker has exited (it stops when its port closes), so a
+ * stored "running" is stale; the port stays known for reconnecting. A
+ * SERVER_STARTED that arrived before the load wins.
+ */
+export function statusAfterLoad<T extends { isRunning: boolean }>(stored: T, current: T): T {
+  return current.isRunning ? current : { ...stored, isRunning: false };
+}

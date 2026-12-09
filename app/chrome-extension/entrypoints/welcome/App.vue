@@ -16,10 +16,11 @@ const COMMANDS = reactive({
 });
 
 // Each Chrome profile has its own server; show the port of this one, also
-// after the server starts on a fallback port while this page is open.
+// after the server starts on a fallback port while this page is open. While
+// it is stopped the last port stays: 12306 may belong to another profile.
 async function showServerPort() {
-  const port = (await getServerPort()) ?? NATIVE_HOST.DEFAULT_PORT;
-  COMMANDS.mcpUrl = `http://127.0.0.1:${port}/mcp`;
+  const port = await getServerPort();
+  if (port !== null) COMMANDS.mcpUrl = `http://127.0.0.1:${port}/mcp`;
 }
 
 function onStorageChanged(changes: Record<string, chrome.storage.StorageChange>, area: string) {
