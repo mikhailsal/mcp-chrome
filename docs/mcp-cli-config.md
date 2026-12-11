@@ -93,7 +93,7 @@ If MCP tools don't appear in the CLI:
 
 ### Port Conflicts
 
-If port 12306 is already in use:
+If port 12306 is already in use (for example by the bridge of another Chrome profile), the bridge starts on the next free port and the popup shows it; the STDIO server finds it through the instance registry, so only direct Streamable HTTP URLs need that port. Otherwise:
 
 1. Set a custom port in the extension settings
 2. Update the CLI configuration to match the new port

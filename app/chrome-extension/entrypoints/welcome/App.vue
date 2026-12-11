@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { ref } from 'vue';
-import { LINKS, NATIVE_HOST } from '@/common/constants';
+import { onMounted, onUnmounted, reactive, ref } from 'vue';
+import { LINKS, NATIVE_HOST, STORAGE_KEYS } from '@/common/constants';
+import { getServerPort } from '@/common/server-port';
 
 import '../sidepanel/styles/agent-chat.css';
 
-const COMMANDS = {
+const COMMANDS = reactive({
   npmInstall: 'npm install -g mcp-chrome-bridge',
   pnpmInstall: 'pnpm add -g mcp-chrome-bridge',
   yarnInstall: 'yarn global add mcp-chrome-bridge',
@@ -12,7 +13,26 @@ const COMMANDS = {
   doctor: 'mcp-chrome-bridge doctor',
   fix: 'mcp-chrome-bridge doctor --fix',
   report: 'mcp-chrome-bridge report --copy',
-} as const;
+});
+
+// Each Chrome profile has its own server; show the port of this one, also
+// after the server starts on a fallback port while this page is open. While
+// it is stopped the last port stays: 12306 may belong to another profile.
+async function showServerPort() {
+  const port = await getServerPort();
+  if (port !== null) COMMANDS.mcpUrl = `http://127.0.0.1:${port}/mcp`;
+}
+
+function onStorageChanged(changes: Record<string, chrome.storage.StorageChange>, area: string) {
+  if (area === 'local' && STORAGE_KEYS.SERVER_STATUS in changes) void showServerPort();
+}
+
+onMounted(() => {
+  void showServerPort();
+  chrome.storage.onChanged.addListener(onStorageChanged);
+});
+
+onUnmounted(() => chrome.storage.onChanged.removeListener(onStorageChanged));
 
 type CommandKey = keyof typeof COMMANDS;
 
