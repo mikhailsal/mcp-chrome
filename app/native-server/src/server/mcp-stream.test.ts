@@ -80,4 +80,44 @@ describe('MCP Streamable HTTP GET stream', () => {
       errors.mockRestore();
     }
   });
+
+  // Value: protects=GET /mcp rejects a missing or unknown session with 400 JSON; fails_when=hijack runs before the session guard; why_new=only the open-stream path was covered; seam=none; no_claim=SDK-level session semantics
+  test('rejects a GET without a known session with 400', async () => {
+    const cases: Array<Record<string, string>> = [
+      { Accept: 'text/event-stream' },
+      { Accept: 'text/event-stream', 'mcp-session-id': 'no-such-session' },
+    ];
+    for (const headers of cases) {
+      const { res } = await send('GET', headers);
+      const chunks: Buffer[] = [];
+      for await (const chunk of res) chunks.push(chunk as Buffer);
+      expect(res.statusCode).toBe(400);
+      expect(res.headers['content-type']).toMatch(/application\/json/);
+      expect(Buffer.concat(chunks).toString()).toContain('error');
+    }
+  });
+
+  // Value: protects=a second GET for a live session gets the SDK 409 on the hijacked socket; fails_when=hijack or header handling breaks SDK error replies; why_new=first test covers only the first stream; seam=none; no_claim=SSE event delivery
+  test('answers a second concurrent GET with 409 and keeps the first stream open', async () => {
+    const errors = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    try {
+      const sessionId = await openSession();
+      const headers = { Accept: 'text/event-stream', 'mcp-session-id': sessionId };
+      const first = await send('GET', headers);
+      let firstClosed = false;
+      first.res.on('close', () => {
+        firstClosed = true;
+      });
+      first.res.resume();
+      const second = await send('GET', headers);
+      second.res.resume();
+      expect(second.res.statusCode).toBe(409);
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      expect(first.res.statusCode).toBe(200);
+      expect(firstClosed).toBe(false);
+      first.req.destroy();
+    } finally {
+      errors.mockRestore();
+    }
+  });
 });
