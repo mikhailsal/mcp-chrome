@@ -66,6 +66,7 @@ describe('MCP Streamable HTTP GET stream', () => {
         closed = true;
       });
       res.resume();
+      // gstack-timing-ok: an open stream can only be shown by waiting; the bug closed it at once.
       await new Promise((resolve) => setTimeout(resolve, 300));
 
       expect(res.statusCode).toBe(200);
@@ -112,6 +113,7 @@ describe('MCP Streamable HTTP GET stream', () => {
       const second = await send('GET', headers);
       second.res.resume();
       expect(second.res.statusCode).toBe(409);
+      // gstack-timing-ok: the first stream must outlive the rejected GET; a close would come at once.
       await new Promise((resolve) => setTimeout(resolve, 100));
       expect(first.res.statusCode).toBe(200);
       expect(firstClosed).toBe(false);
