@@ -18,6 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Registering the native host no longer drops extension ids that the manifest already allowed, and allows this checkout's unpacked builds, so a dev build keeps connecting after a reinstall of `mcp-chrome-bridge`.
 - A second Chrome profile no longer fails to start its bridge because port 12306 is taken.
 - The popup, the welcome page, the web editor and the quick panel use the port the bridge actually listens on, not 12306 or the saved preference.
+- MCP clients keep their event stream (`GET /mcp`) open again. The bridge wrote the stream's headers before the MCP SDK could, so the SDK failed, the stream closed, and every client reconnected over and over, filling the native host's log.
 
 ## [v0.0.5]
 
