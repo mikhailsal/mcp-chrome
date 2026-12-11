@@ -514,7 +514,7 @@
     "app/native-server/src/scripts/report.ts::runReport": 93,
     "app/native-server/src/scripts/utils.ts::registerWithElevatedPermissions": 130,
     "app/native-server/src/scripts/utils.ts::tryRegisterUserLevelHost": 85,
-    "app/native-server/src/server/index.ts::Server.setupMcpRoutes": 147,
+    "app/native-server/src/server/index.ts::Server.setupMcpRoutes": 143,
     "app/native-server/src/server/routes/agent.ts::registerAgentRoutes": 1177,
     "packages/shared/src/node-specs-builtin.ts::registerBuiltinSpecs": 690,
     "packages/shared/src/rr-graph.ts::mapNodeToStep": 201

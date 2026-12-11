@@ -76,6 +76,7 @@ export default tseslint.config(
       'app/native-server/src/instances/**/*.ts',
       'app/native-server/src/mcp/browser-hub/**/*.ts',
       'app/native-server/src/scripts/allowed-origins*.ts',
+      'app/native-server/src/server/mcp-stream.test.ts',
     ],
     rules: {
       '@typescript-eslint/no-explicit-any': 'error',
