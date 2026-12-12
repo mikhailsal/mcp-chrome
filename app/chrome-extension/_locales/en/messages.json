@@ -102,7 +102,7 @@
     "description": "Build time tooltip when the popup and the background worker come from the same build"
   },
   "workerBuildOther": {
-    "message": "Background: $TIME$, reload the extension",
+    "message": "Background build: $TIME$, reload the extension",
     "description": "The background worker runs a different build than the popup",
     "placeholders": {
       "time": {
@@ -112,7 +112,7 @@
     }
   },
   "workerBuildUnknown": {
-    "message": "Background runs an older build, reload the extension",
+    "message": "Background build unknown, reload the extension",
     "description": "The background worker does not report its build time"
   },
   "copyConfigButton": {

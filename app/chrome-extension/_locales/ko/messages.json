@@ -102,7 +102,7 @@
     "description": "Build time tooltip when the popup and the background worker come from the same build"
   },
   "workerBuildOther": {
-    "message": "백그라운드: $TIME$, 확장 프로그램을 새로고침하세요",
+    "message": "백그라운드 빌드: $TIME$, 확장 프로그램을 새로고침하세요",
     "description": "The background worker runs a different build than the popup",
     "placeholders": {
       "time": {
@@ -112,7 +112,7 @@
     }
   },
   "workerBuildUnknown": {
-    "message": "백그라운드가 이전 빌드로 실행 중입니다. 확장 프로그램을 새로고침하세요",
+    "message": "백그라운드 빌드를 알 수 없습니다. 확장 프로그램을 새로고침하세요",
     "description": "The background worker does not report its build time"
   },
   "copyConfigButton": {
