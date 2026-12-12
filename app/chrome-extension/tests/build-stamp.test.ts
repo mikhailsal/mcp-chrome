@@ -1,3 +1,6 @@
+// Value: protects=popup build warning strings exist in every locale with the $TIME$ placeholder; fails_when=a key or placeholder is dropped from one locale; why_new=no test reads _locales; seam=none; no_claim=rendered popup text (JSON only)
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 
 import { compareWorkerBuild } from '@/common/build-stamp';
@@ -52,4 +55,17 @@ describe('compareWorkerBuild', () => {
       expect(compareWorkerBuild('Dec 11, 22:51:22', reply)).toEqual({ kind: 'unknown' });
     }
   });
+});
+
+describe('worker build locale strings', () => {
+  const keys = ['workerBuildSameTitle', 'workerBuildOther', 'workerBuildUnknown'];
+  for (const locale of ['en', 'de', 'ja', 'ko']) {
+    it(`${locale} defines every key and the build time placeholder`, () => {
+      const file = resolve(__dirname, `../_locales/${locale}/messages.json`);
+      const messages = JSON.parse(readFileSync(file, 'utf8'));
+      for (const key of keys) expect(messages[key]?.message, key).toBeTruthy();
+      expect(messages.workerBuildOther.message).toContain('$TIME$');
+      expect(messages.workerBuildOther.placeholders.time.content).toBe('$1');
+    });
+  }
 });
