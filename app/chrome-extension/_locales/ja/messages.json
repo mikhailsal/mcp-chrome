@@ -74,6 +74,24 @@
   "refreshStatusButton": {
     "message": "ステータス更新"
   },
+  "workerBuildSameTitle": {
+    "message": "ポップアップとバックグラウンドは同じビルドです",
+    "description": "Build time tooltip when the popup and the background worker come from the same build"
+  },
+  "workerBuildOther": {
+    "message": "バックグラウンドのビルド: $TIME$、拡張機能を再読み込みしてください",
+    "description": "The background worker runs a different build than the popup",
+    "placeholders": {
+      "time": {
+        "content": "$1",
+        "example": "Dec 11, 22:40:34"
+      }
+    }
+  },
+  "workerBuildUnknown": {
+    "message": "バックグラウンドのビルドが不明です。拡張機能を再読み込みしてください",
+    "description": "The background worker does not report its build time"
+  },
   "copyConfigButton": {
     "message": "設定をコピー"
   },

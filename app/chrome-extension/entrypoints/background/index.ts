@@ -1,3 +1,5 @@
+import { buildTimestamp } from 'virtual:build-timestamp';
+import { initBuildInfoListener } from './build-info';
 import { initNativeHostListener } from './native-host';
 import {
   initSemanticSimilarityListener,
@@ -37,6 +39,7 @@ export default defineBackground(() => {
   });
 
   // Initialize core services
+  initBuildInfoListener(buildTimestamp);
   initNativeHostListener();
   initSemanticSimilarityListener();
   initStorageManagerListener();

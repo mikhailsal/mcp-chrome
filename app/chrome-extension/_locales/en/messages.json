@@ -97,6 +97,24 @@
     "message": "Refresh Status",
     "description": "Refresh status button tooltip"
   },
+  "workerBuildSameTitle": {
+    "message": "Popup and background run the same build",
+    "description": "Build time tooltip when the popup and the background worker come from the same build"
+  },
+  "workerBuildOther": {
+    "message": "Background build: $TIME$, reload the extension",
+    "description": "The background worker runs a different build than the popup",
+    "placeholders": {
+      "time": {
+        "content": "$1",
+        "example": "Dec 11, 22:40:34"
+      }
+    }
+  },
+  "workerBuildUnknown": {
+    "message": "Background build unknown, reload the extension",
+    "description": "The background worker does not report its build time"
+  },
   "copyConfigButton": {
     "message": "Copy Configuration",
     "description": "Copy configuration button text"

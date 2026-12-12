@@ -5,7 +5,7 @@
       <div class="header">
         <div class="header-content">
           <h1 class="header-title">Chrome MCP Server</h1>
-          <span class="build-timestamp">{{ buildTimestamp }}</span>
+          <BuildStamp />
         </div>
       </div>
       <div class="content">
@@ -367,7 +367,7 @@ import {
   MarkerIcon,
 } from './components/icons';
 
-import { buildTimestamp } from 'virtual:build-timestamp';
+import BuildStamp from './components/BuildStamp.vue';
 
 // AgentChat theme: get it from preload to stay aligned with the sidepanel.
 const { theme: agentTheme, initTheme } = useAgentTheme();
@@ -1583,6 +1583,7 @@ onUnmounted(() => {
 
 .header-content {
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
   align-items: center;
 }
@@ -1592,17 +1593,6 @@ onUnmounted(() => {
   font-weight: 700;
   color: #1e293b;
   margin: 0;
-}
-
-.build-timestamp {
-  font-family: 'Monaco', 'Menlo', 'Ubuntu Mono', monospace;
-  font-size: 11px;
-  color: #94a3b8;
-  background: #f1f5f9;
-  padding: 2px 8px;
-  border-radius: 4px;
-  white-space: nowrap;
-  flex-shrink: 0;
 }
 
 .settings-button {

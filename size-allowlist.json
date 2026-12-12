@@ -30,7 +30,7 @@
     "app/chrome-extension/entrypoints/background/tools/browser/userscript.ts": 758,
     "app/chrome-extension/entrypoints/background/web-editor/index.ts": 1621,
     "app/chrome-extension/entrypoints/builder/App.vue": 1262,
-    "app/chrome-extension/entrypoints/popup/App.vue": 2693,
+    "app/chrome-extension/entrypoints/popup/App.vue": 2683,
     "app/chrome-extension/entrypoints/popup/components/builder/components/Canvas.vue": 569,
     "app/chrome-extension/entrypoints/popup/components/builder/components/PropertyPanel.vue": 839,
     "app/chrome-extension/entrypoints/popup/components/builder/components/TriggerPanel.vue": 941,
