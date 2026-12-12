@@ -97,6 +97,24 @@
     "message": "상태 새로고침",
     "description": "상태 새로고침 버튼 툴팁"
   },
+  "workerBuildSameTitle": {
+    "message": "팝업과 백그라운드가 같은 빌드로 실행 중입니다",
+    "description": "Build time tooltip when the popup and the background worker come from the same build"
+  },
+  "workerBuildOther": {
+    "message": "백그라운드: $TIME$, 확장 프로그램을 새로고침하세요",
+    "description": "The background worker runs a different build than the popup",
+    "placeholders": {
+      "time": {
+        "content": "$1",
+        "example": "Dec 11, 22:40:34"
+      }
+    }
+  },
+  "workerBuildUnknown": {
+    "message": "백그라운드가 이전 빌드로 실행 중입니다. 확장 프로그램을 새로고침하세요",
+    "description": "The background worker does not report its build time"
+  },
   "copyConfigButton": {
     "message": "설정 복사",
     "description": "설정 복사 버튼 텍스트"

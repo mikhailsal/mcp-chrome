@@ -31,6 +31,10 @@ function generateBuildTimestamp(): string {
   return `${months[now.getMonth()]} ${now.getDate()}, ${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}`;
 }
 
+// WXT builds the background and the pages in separate Vite builds. One value per
+// build run lets the popup tell whether the background runs the same build.
+const BUILD_TIMESTAMP = generateBuildTimestamp();
+
 function buildTimestampPlugin(): Plugin {
   const virtualModuleId = 'virtual:build-timestamp';
   const resolvedVirtualModuleId = '\0' + virtualModuleId;
@@ -42,14 +46,7 @@ function buildTimestampPlugin(): Plugin {
     },
     load(id) {
       if (id === resolvedVirtualModuleId) {
-        return `export const buildTimestamp = ${JSON.stringify(generateBuildTimestamp())};`;
-      }
-    },
-    handleHotUpdate({ modules, server }) {
-      const mod = server.moduleGraph.getModuleById(resolvedVirtualModuleId);
-      if (mod) {
-        server.moduleGraph.invalidateModule(mod);
-        return [...modules, mod];
+        return `export const buildTimestamp = ${JSON.stringify(BUILD_TIMESTAMP)};`;
       }
     },
   };
