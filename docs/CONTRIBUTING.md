@@ -114,7 +114,9 @@ class YourNewTool extends BaseBrowserToolExecutor {
 
 ### Quality Gate
 
-`pnpm check` runs everything CI runs: the size check, ESLint, `tsc` and the unit tests of the root scripts (`node --test`), the native server and the extension. The pre-push hook runs the same command; `pnpm install` installs it (after `pnpm install --ignore-scripts`, run `pnpm run prepare`).
+GitHub Actions runs `pnpm check` on pull requests. The `check` job builds the shared package and runs the size check, repository lint and type checks, and the root, native server, and extension test suites. The native server uses up to two Jest workers.
+
+Local hooks lint and format staged files, validate the commit message, and run `pnpm check:size` before a push. To install the hooks after `pnpm install --ignore-scripts`, run `pnpm run prepare`. You can run the full gate on demand with `pnpm check`.
 
 Size limits, checked by `pnpm check:size` (`scripts/check-size.mjs`):
 
@@ -138,7 +140,7 @@ git checkout -b feature/your-feature-name
    - Update documentation if needed
 
 3. **Test your changes**
-   - Ensure all existing tests pass
+   - Run focused tests for your changes
    - Test the Chrome extension manually
    - Verify MCP protocol compatibility
 
@@ -162,6 +164,8 @@ We use [Conventional Commits](https://www.conventionalcommits.org/):
 ```bash
 git push origin feature/your-feature-name
 ```
+
+A pull request needs the GitHub Actions `check` job to pass against the current default branch before it can merge.
 
 ## 🐛 Bug Reports
 

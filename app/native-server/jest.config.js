@@ -1,6 +1,7 @@
 module.exports = {
   preset: 'ts-jest',
   testEnvironment: 'node',
+  maxWorkers: 2,
   roots: ['<rootDir>/src'],
   // A temporary home for every test file; see the file.
   setupFilesAfterEnv: ['<rootDir>/jest.setup.js'],
