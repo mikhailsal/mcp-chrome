@@ -11,8 +11,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Several browsers at once**: every Chrome profile with the extension gets its own bridge on the next free port and registers itself in the bridge's state directory. The STDIO server finds all of them, names them after their Chrome profiles and routes calls; new tools `list_browsers` and `select_browser`, and an optional `browser` argument on every tool.
 - `get_windows_and_tabs` marks the focused window (`focused`).
-- Quality gate: `pnpm check` (size limits with an allowlist, lint, typecheck, tests), run by CI and by the pre-push hook.
+- Quality gate: `pnpm check` (size limits with an allowlist, lint, typecheck, tests).
 - The popup warns when the extension's background still runs an older build than the popup, so after a rebuild you can see whether the extension still needs a reload.
+
+### Changed
+
+- GitHub Actions runs the full quality gate before merges into the default branch. Local pushes run the size check.
 
 ### Fixed
 

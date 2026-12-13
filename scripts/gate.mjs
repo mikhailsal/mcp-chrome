@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Quality gate shared by CI and the pre-push hook: `pnpm check`.
+ * Full quality gate for GitHub Actions and on-demand runs: `pnpm check`.
  *
  * Known red spots that predate the gate are listed in QUARANTINE with the
  * reason. The list may only shrink; see CLAUDE.md.
