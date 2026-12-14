@@ -103,7 +103,9 @@ describe('sanitizeText: secrets stay hidden', () => {
     const r = sanitizeText('note: lang=en; sessionid=s3cr3t; more');
     expect(r.text).not.toContain('s3cr3t');
   });
+});
 
+describe('sanitizeText: other secret formats', () => {
   it('redacts bearer tokens and JWTs', () => {
     expect(sanitizeText('Authorization: Bearer abc.def-123').text).not.toContain('abc.def-123');
     const jwt = 'aaaaaaaaaaaa.bbbbbbbbbbbb.cccccccccccc';
