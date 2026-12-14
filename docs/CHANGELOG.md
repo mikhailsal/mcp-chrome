@@ -20,6 +20,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `chrome_javascript` no longer hides program code, CSS, HTML or prose that merely contains `a = b; c = d` as "Cookie/query string data". Only text that is entirely a cookie or query string is blocked; a `Cookie:` or `Set-Cookie:` value inside longer text is redacted in full, and `sessionid` parameters are redacted too.
 - Registering the native host no longer drops extension ids that the manifest already allowed, and allows this checkout's unpacked builds, so a dev build keeps connecting after a reinstall of `mcp-chrome-bridge`.
 - A second Chrome profile no longer fails to start its bridge because port 12306 is taken.
 - The popup, the welcome page, the web editor and the quick panel use the port the bridge actually listens on, not 12306 or the saved preference.

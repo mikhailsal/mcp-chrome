@@ -111,16 +111,10 @@ export function sanitizeText(text: string): { text: string; redacted: boolean } 
   };
 
   // 1. Whole-string detection in the style of mcp-tools.js.
-  // Cookie/query string shape detection (contains = and ; or &).
-  if (out.includes('=') && (out.includes(';') || out.includes('&'))) {
-    // Detect cookie strings.
-    if (looksLikeCookieString(out)) {
-      return { text: '[BLOCKED: Cookie/query string data]', redacted: true };
-    }
-    // Detect query strings in key=value&key2=value2 form.
-    if (looksLikeQueryString(out)) {
-      return { text: '[BLOCKED: Cookie/query string data]', redacted: true };
-    }
+  // Cookie/query string shape detection: the WHOLE text must be made of
+  // strict key=value pieces (see looksLikeCookieString / looksLikeQueryString).
+  if (out.includes('=') && (looksLikeCookieString(out) || looksLikeQueryString(out))) {
+    return { text: '[BLOCKED: Cookie/query string data]', redacted: true };
   }
 
   // Detect Base64-encoded data (20+ Base64 characters).
@@ -139,15 +133,22 @@ export function sanitizeText(text: string): { text: string; redacted: boolean } 
   // 3. JWT tokens in three-part format.
   replace(/\b[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/g, '<redacted_jwt>');
 
-  // 4. Sensitive values inside URL query parameters.
+  // 4. Sensitive values inside URL query parameters and cookie-like `; key=value` lists.
   replace(
-    /(^|[?&])(access_token|refresh_token|id_token|token|api_key|apikey|password|passwd|pwd|secret|session|sid|credential|auth|oauth)=([^&#\s]+)/gi,
+    /(^|[?&;]\s*)(access_token|refresh_token|id_token|token|api_key|apikey|password|passwd|pwd|secret|session|sessionid|session_id|sid|credential|auth|oauth)=([^&#\s]+)/gi,
     (_m, p1, p2) => `${p1}${p2}=<redacted>`,
   );
 
-  // 5. Header-like key-value pairs.
+  // 5a. Cookie / Set-Cookie header or assignment: hide the whole `a=b; c=d; Path=/` run,
+  // not only the first pair. The run stops at whitespace that does not follow a `;`.
   replace(
-    /\b(authorization|cookie|set-cookie|x-api-key|api_key|apikey|password|passwd|pwd|secret|token|access_token|refresh_token|id_token|session|sid|credential|private_key|oauth)\b\s*[:=]\s*([^\s,;"']+)/gi,
+    /\b(set-cookie|cookie)\b\s*[:=]\s*"?[^\s;"',]+(?:;[ \t]*[^\s;"',]+)*/gi,
+    (_m, key) => `${key}=<redacted>`,
+  );
+
+  // 5b. Header-like key-value pairs.
+  replace(
+    /\b(authorization|x-api-key|api_key|apikey|password|passwd|pwd|secret|token|access_token|refresh_token|id_token|session|sid|credential|private_key|oauth)\b\s*[:=]\s*([^\s,;"']+)/gi,
     (_m, key) => `${key}=<redacted>`,
   );
 
@@ -160,22 +161,43 @@ export function sanitizeText(text: string): { text: string; redacted: boolean } 
   return { text: out, redacted };
 }
 
-/**
- * Check whether a string looks like a query string (key=value&key2=value2).
- */
-function looksLikeQueryString(text: string): boolean {
-  const s = (text || '').trim();
-  if (!s || !s.includes('=') || !s.includes('&')) return false;
+// A pair is `name=value` with no whitespace and no code punctuation. Code such as
+// `let a = 1; b = 2` or `f(a=1)&&g(b=2)` does not fit; a bare `a=1;b=2` does, and is
+// hidden on purpose: it cannot be told apart from a cookie string.
+const PAIR_NAME = String.raw`[^\s=;&(){}\[\]<>"'\`,:/\\?]+`;
+const COOKIE_PAIR_RE = new RegExp(String.raw`^${PAIR_NAME}=[^\s;(){}\[\]<>'\`\\]*$`);
+const QUERY_PAIR_RE = new RegExp(String.raw`^${PAIR_NAME}=[^\s&(){}\[\]<>"'\`\\]*$`);
+const COOKIE_FLAG_RE = /^[A-Za-z][A-Za-z-]*$/;
+const COOKIE_EXPIRES_RE = /^expires=[^;]*$/i;
 
-  const parts = s.split('&');
-  if (parts.length < 2) return false;
+/**
+ * Check whether the whole string is a cookie string (`k=v; k2=v2`, also Set-Cookie
+ * with attributes): at least two pairs, every piece a pair, a bare flag or Expires.
+ */
+function looksLikeCookieString(text: string): boolean {
+  const s = (text || '').trim();
+  if (!s.includes('=') || !s.includes(';')) return false;
 
   let pairs = 0;
-  for (const part of parts) {
-    const idx = part.indexOf('=');
-    if (idx > 0) pairs += 1;
+  for (const raw of s.split(';')) {
+    const part = raw.trim();
+    if (!part) continue;
+    if (COOKIE_PAIR_RE.test(part) || COOKIE_EXPIRES_RE.test(part)) pairs += 1;
+    else if (!COOKIE_FLAG_RE.test(part)) return false;
   }
   return pairs >= 2;
+}
+
+/**
+ * Check whether the whole string is a query string (`k=v&k2=v2`, optional leading `?`):
+ * at least two pieces, every one a strict pair.
+ */
+function looksLikeQueryString(text: string): boolean {
+  const s = (text || '').trim().replace(/^\?/, '');
+  if (!s.includes('=') || !s.includes('&')) return false;
+
+  const parts = s.split('&');
+  return parts.length >= 2 && parts.every((part) => QUERY_PAIR_RE.test(part));
 }
 
 function sanitizeValue(
@@ -263,25 +285,6 @@ function isSensitiveKey(key: string): boolean {
 
 function normalizeKey(key: string): string {
   return (key || '').toLowerCase().replace(/[^a-z0-9]/g, '');
-}
-
-/**
- * Check whether a string looks like a cookie string (key=value; key2=value2).
- */
-function looksLikeCookieString(text: string): boolean {
-  const s = (text || '').trim();
-  if (!s) return false;
-  if (!s.includes('=') || !s.includes(';')) return false;
-
-  const parts = s.split(';');
-  if (parts.length < 2) return false;
-
-  let pairs = 0;
-  for (const part of parts) {
-    const idx = part.indexOf('=');
-    if (idx > 0) pairs += 1;
-  }
-  return pairs >= 2;
 }
 
 function formatValueForOutput(value: unknown): string {
