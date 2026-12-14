@@ -99,6 +99,22 @@ describe('sanitizeText: odd cookie shapes and labels', () => {
     expect(Date.now() - start).toBeLessThan(2000);
   });
 
+  it('blocks empty-name cookies and query strings with a bare flag', () => {
+    const cases = [
+      '=FAKEjjjj0001; theme=dark; foo=FAKEkkkk0002',
+      'foo=FAKEjjjj0001; =FAKEkkkk0002',
+      'foo=FAKEjjjj0001&debug&bar=FAKEkkkk0002',
+      '?a=1&debug&b=FAKEjjjj0001',
+    ];
+    for (const c of cases) expect(sanitizeText(c).text, c).toBe(BLOCKED);
+  });
+
+  it('keeps code with ampersands and assignments', () => {
+    for (const c of ['a&&b', 'x=1&&y', 'a===b&&c!==d', 'x=1&y']) {
+      expect(sanitizeText(c), c).toEqual({ text: c, redacted: false });
+    }
+  });
+
   it('keeps code that starts with a statement keyword', () => {
     for (const c of ['return; a=1; b=2', 'break; x=1; y=2', 'x++; a=1; b=2']) {
       expect(sanitizeText(c), c).toEqual({ text: c, redacted: false });

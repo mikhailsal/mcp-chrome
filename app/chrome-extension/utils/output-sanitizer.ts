@@ -189,6 +189,10 @@ const NAME_START_RE = /^[A-Za-z0-9_.\-!#$%*+^|~:@/,[\]]+=/;
 const COOKIE_FLAG_RE = /^[A-Za-z0-9_.~%/:-]+$/;
 const COOKIE_ATTRIBUTE_RE = /^(?:Secure|HttpOnly|Partitioned|SameSite|Priority)$/i;
 const ODD_NAME_FIRST_RE = /^[^\s=;]+=/;
+// A cookie with an empty name is printed as `=value` (not `==`, which is code).
+const EMPTY_NAME_PAIR_RE = /^=(?!=)/;
+// A valueless query flag such as `debug` in `a=1&debug&b=2`.
+const QUERY_FLAG_RE = /^[A-Za-z0-9_.-]+$/;
 const WRAPPING_QUOTES_RE = /^(["'`])([\s\S]*)\1$/;
 const CODE_KEYWORD_RE = /^(?:return|break|continue|debugger|else|do|try|finally|throw)$/;
 
@@ -208,7 +212,8 @@ function looksLikeCookieString(text: string): boolean {
   let pairs = 0;
   let flags = 0;
   let attributes = 0;
-  const isPair = (part: string): boolean => NAME_START_RE.test(part.trim());
+  const isPair = (part: string): boolean =>
+    NAME_START_RE.test(part.trim()) || EMPTY_NAME_PAIR_RE.test(part.trim());
   const isBare = (part: string): boolean => COOKIE_FLAG_RE.test(part.trim());
   for (const part of parts) {
     if (isPair(part)) pairs += 1;
@@ -239,7 +244,11 @@ function looksLikeQueryString(text: string): boolean {
   if (!s.includes('=') || !s.includes('&')) return false;
 
   const parts = s.split('&');
-  return parts.length >= 2 && parts.every((part) => NAME_START_RE.test(part));
+  if (parts.length < 2) return false;
+  // Every piece is `name=...`, or a bare flag; at least two are pairs and the first is one.
+  const isPair = (part: string): boolean => NAME_START_RE.test(part);
+  const pairs = parts.filter(isPair).length;
+  return isPair(parts[0]) && pairs >= 2 && parts.every((p) => isPair(p) || QUERY_FLAG_RE.test(p));
 }
 
 function sanitizeValue(
