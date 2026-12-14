@@ -7,12 +7,14 @@ const BLOCKED = '[BLOCKED: Cookie/query string data]';
 describe('sanitizeText: code and prose pass through', () => {
   const samples: Record<string, string> = {
     'spaced assignments': 'let a = 1; let b = 2; const c = a + b;',
-    'prose': 'Set width = 10; then height = 20 and press Save.',
+    prose: 'Set width = 10; then height = 20 and press Save.',
     'minified js': 'function e(t){var n=t.a;return n&&t.b?n(t.c):null}var r=e(1);r=r+1;',
     'js with logical and': 'if(a=b.c&&d=e.f){x(a)}',
     'js bundle piece': 'const msg=t("form.error");const ok=!!msg;if(ok){show(msg,{type:"error"})}',
-    'css': '.a{color:red;margin:0}.b{padding:1px 2px;background:url(x.png)}',
-    'html': '<div class="a b" id="x"><input type="text" name="phone"></div>',
+    css: '.a{color:red;margin:0}.b{padding:1px 2px;background:url(x.png)}',
+    html: '<div class="a b" id="x"><input type="text" name="phone"></div>',
+    'minified statements': 'const a=1;let b=e.phone;if(!b){t.phoneEmpty=r("x")}',
+    'minified member assignments': 'e.a=t;n.b=function(){return 1};var c=d&&f',
     'url without secrets': 'https://example.com/path?page=2&sort=name&lang=en',
   };
 
@@ -33,9 +35,42 @@ describe('sanitizeText: secrets stay hidden', () => {
     const many = Array.from({ length: 30 }, (_, i) => `c${i}=v${i}x`).join('; ');
     expect(sanitizeText(many).text).toBe(BLOCKED);
     expect(sanitizeText('id=abc123; Path=/; Secure; HttpOnly').text).toBe(BLOCKED);
-    expect(
-      sanitizeText('id=abc123; Expires=Wed, 21 Oct 2026 07:28:00 GMT; Path=/').text,
-    ).toBe(BLOCKED);
+    expect(sanitizeText('id=abc123; Expires=Wed, 21 Oct 2026 07:28:00 GMT; Path=/').text).toBe(
+      BLOCKED,
+    );
+  });
+
+  it('blocks cookie strings whatever one value contains', () => {
+    const cases = [
+      'g_state={"i_l":0}; SAPISID=FAKEbbbb2222; NID=511=FAKEcccc3333; lang=en',
+      'name=John Smith; connect.sid=s%3AFAKEdddd4444; PHPSESSID=FAKEeeee5555',
+      'consent={"a":true,"b":[1,2]}; JSESSIONID=FAKEffff6666',
+      'q="a (b) [c]"; x=1',
+      'f=fn(a,b); SID=FAKEgggg7777',
+      "a=<b>; 'q'=1; PHPSESSID=FAKEhhhh8888",
+    ];
+    for (const c of cases) expect(sanitizeText(c).text, c).toBe(BLOCKED);
+  });
+
+  it('redacts session cookies inside longer text even with odd neighbours', () => {
+    const t =
+      'dump: g_state={"i_l":0} PHPSESSID=FAKEaaaa1111 and connect.sid=s%3AFAKEbbbb2222 ' +
+      'then ASP.NET_SessionId=FAKEcccc3333 __Secure-1PSID=FAKEdddd4444 SAPISID=FAKEeeee5555 ' +
+      'mysessid=FAKEffff6666 login_token=FAKEgggg7777 end';
+    const r = sanitizeText(t);
+    expect(r.text).not.toMatch(/FAKE/);
+    expect(r.text).toContain('dump:');
+    expect(r.text).toContain('end');
+  });
+
+  it('does not expose secret query parameters', () => {
+    const q = [
+      '?a=1&token=FAKEiiii9999',
+      'a={"x":[1]}&token=FAKEiiii9999',
+      'a="q"&sid=FAKEiiii9999',
+    ];
+    for (const c of q) expect(sanitizeText(c).text, c).not.toContain('FAKE');
+    expect(sanitizeText('see ?a=1&token="FAKE x y"&b=2 ok').text).not.toContain('FAKE');
   });
 
   it('blocks a query string', () => {
@@ -76,7 +111,9 @@ describe('sanitizeText: secrets stay hidden', () => {
   });
 
   it('still blocks whole-string Base64 and hex', () => {
-    expect(sanitizeText('QUJDREVGR0hJSktMTU5PUFFSU1RV').text).toBe('[BLOCKED: Base64 encoded data]');
+    expect(sanitizeText('QUJDREVGR0hJSktMTU5PUFFSU1RV').text).toBe(
+      '[BLOCKED: Base64 encoded data]',
+    );
     expect(sanitizeText('0123456789abcdef0123456789abcdef').redacted).toBe(true);
   });
 });

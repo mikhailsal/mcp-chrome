@@ -91,6 +91,17 @@ export function sanitizeAndLimitOutput(
   };
 }
 
+const SECRET_NAMES = [
+  'access_token|refresh_token|id_token|api_key|apikey|password|passwd|pwd|secret',
+  'sid|sidcc|apisid|sapisid|hsid|ssid|credential|auth|oauth|csrf|xsrf',
+  'connect\\.sid|asp\\.net_sessionid|__(?:secure|host)-[a-z0-9_-]*sid[a-z0-9_-]*',
+  '[a-z0-9_-]*(?:sessid|sessionid|session_id|session|token)',
+].join('|');
+const SECRET_PARAM_RE = new RegExp(
+  `(^|[?&;\\s"'])(${SECRET_NAMES})=("[^"]*"|'[^']*'|[^&#\\s;"']+)`,
+  'gi',
+);
+
 /**
  * Redact sensitive information from a string.
  * Based on mcp-tools.js redaction logic, with additional Base64/Hex/cookie-query detection.
@@ -133,11 +144,11 @@ export function sanitizeText(text: string): { text: string; redacted: boolean } 
   // 3. JWT tokens in three-part format.
   replace(/\b[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/g, '<redacted_jwt>');
 
-  // 4. Sensitive values inside URL query parameters and cookie-like `; key=value` lists.
-  replace(
-    /(^|[?&;]\s*)(access_token|refresh_token|id_token|token|api_key|apikey|password|passwd|pwd|secret|session|sessionid|session_id|sid|credential|auth|oauth)=([^&#\s]+)/gi,
-    (_m, p1, p2) => `${p1}${p2}=<redacted>`,
-  );
+  // 4. Sensitive values in URL query parameters and `; key=value` cookie lists: generic
+  // names plus well-known session cookies (PHPSESSID, JSESSIONID, connect.sid, the Google
+  // SID family) and any name ending in sessid/sessionid/session/token. A quoted value is
+  // taken whole.
+  replace(SECRET_PARAM_RE, (_m, p1, p2) => `${p1}${p2}=<redacted>`);
 
   // 5a. Cookie / Set-Cookie header or assignment: hide the whole `a=b; c=d; Path=/` run,
   // not only the first pair. The run stops at whitespace that does not follow a `;`.
@@ -161,43 +172,43 @@ export function sanitizeText(text: string): { text: string; redacted: boolean } 
   return { text: out, redacted };
 }
 
-// A pair is `name=value` with no whitespace and no code punctuation. Code such as
-// `let a = 1; b = 2` or `f(a=1)&&g(b=2)` does not fit; a bare `a=1;b=2` does, and is
-// hidden on purpose: it cannot be told apart from a cookie string.
-const PAIR_NAME = String.raw`[^\s=;&(){}\[\]<>"'\`,:/\\?]+`;
-const COOKIE_PAIR_RE = new RegExp(String.raw`^${PAIR_NAME}=[^\s;(){}\[\]<>'\`\\]*$`);
-const QUERY_PAIR_RE = new RegExp(String.raw`^${PAIR_NAME}=[^\s&(){}\[\]<>"'\`\\]*$`);
+// Shape test, not a value test. Browsers join cookies with exactly `; `, and each piece
+// starts with a token name directly followed by `=`. Code has statements, keywords,
+// calls and spaces left of `=`. What comes after the `=` is never used to reject a
+// piece, so one odd value (JSON, spaces, quotes, brackets) cannot unblock the string.
+const NAME_START_RE = /^[A-Za-z0-9_.\-!#$%*+^|~[\]]+=/;
 const COOKIE_FLAG_RE = /^[A-Za-z][A-Za-z-]*$/;
-const COOKIE_EXPIRES_RE = /^expires=[^;]*$/i;
 
 /**
  * Check whether the whole string is a cookie string (`k=v; k2=v2`, also Set-Cookie
- * with attributes): at least two pairs, every piece a pair, a bare flag or Expires.
+ * with attributes): split on `; `, at least two `name=` pieces, and at least half of
+ * all pieces are `name=` pieces or bare flags such as `Secure`.
  */
 function looksLikeCookieString(text: string): boolean {
   const s = (text || '').trim();
-  if (!s.includes('=') || !s.includes(';')) return false;
+  if (!s.includes('=') || !s.includes('; ')) return false;
 
+  const parts = s.split('; ').filter((part) => part.trim());
   let pairs = 0;
-  for (const raw of s.split(';')) {
-    const part = raw.trim();
-    if (!part) continue;
-    if (COOKIE_PAIR_RE.test(part) || COOKIE_EXPIRES_RE.test(part)) pairs += 1;
-    else if (!COOKIE_FLAG_RE.test(part)) return false;
+  let flags = 0;
+  for (const part of parts) {
+    if (NAME_START_RE.test(part)) pairs += 1;
+    else if (COOKIE_FLAG_RE.test(part.trim())) flags += 1;
   }
-  return pairs >= 2;
+  return pairs >= 2 && NAME_START_RE.test(parts[0]) && (pairs + flags) * 2 >= parts.length;
 }
 
 /**
  * Check whether the whole string is a query string (`k=v&k2=v2`, optional leading `?`):
- * at least two pieces, every one a strict pair.
+ * split on `&`, every piece starts with `name=` (so `a&&b` and `x=1&&y` are code), and
+ * there are at least two pieces. Values may contain anything.
  */
 function looksLikeQueryString(text: string): boolean {
   const s = (text || '').trim().replace(/^\?/, '');
   if (!s.includes('=') || !s.includes('&')) return false;
 
   const parts = s.split('&');
-  return parts.length >= 2 && parts.every((part) => QUERY_PAIR_RE.test(part));
+  return parts.length >= 2 && parts.every((part) => NAME_START_RE.test(part));
 }
 
 function sanitizeValue(
