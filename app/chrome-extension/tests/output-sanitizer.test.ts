@@ -51,7 +51,9 @@ describe('sanitizeText: secrets stay hidden', () => {
     ];
     for (const c of cases) expect(sanitizeText(c).text, c).toBe(BLOCKED);
   });
+});
 
+describe('sanitizeText: odd cookie shapes and labels', () => {
   it('blocks cookie strings with a nameless cookie, odd names or extra spaces', () => {
     const cases = [
       'xyz; foo=FAKEjjjj0001; bar=FAKEkkkk0002',
