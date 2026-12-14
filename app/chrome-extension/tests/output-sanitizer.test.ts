@@ -80,6 +80,8 @@ describe('sanitizeText: secrets stay hidden', () => {
       '{"cookie":"acct=FAKEjjjj0001; kdt=FAKEkkkk0002"}',
     ];
     for (const c of cases) expect(sanitizeText(c).text, c).not.toMatch(/FAKE/);
+    const keep = 'var a={cookie: navigator.cookieEnabled?1:0,w:window.innerWidth};render(a)';
+    expect(sanitizeText(keep).text).toContain('render(a)');
     const r = sanitizeText('ok\nCookie: a=1; b=2 c\nnext line');
     expect(r.text).toContain('next line');
   });

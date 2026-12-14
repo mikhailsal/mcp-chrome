@@ -152,11 +152,15 @@ export function sanitizeText(text: string): { text: string; redacted: boolean } 
 
   // 5a. Cookie / Set-Cookie header or assignment: hide the whole `a=b; c=d; Path=/` run,
   // not only the first pair. The run stops at whitespace that does not follow a `;`.
-  // `Cookie: ` with a space after the colon is a header: its value may hold spaces, quotes
-  // and commas, so it is hidden up to the end of the line. A quote after the label (JSON
-  // key) is allowed.
+  // A line that starts with `Cookie: ` or `Set-Cookie: ` is a header: its value may hold
+  // spaces, quotes and commas, so it is hidden up to the end of the line.
   replace(
-    /\b(set-cookie|cookie)\b["']?(?::[ \t]+[^\r\n]*|\s*[:=]\s*["']?[^\s;"',]+(?:;[ \t]*[^\s;"',]+)*)/gi,
+    /^([ \t]*)(set-cookie|cookie):[ \t]+[^\r\n]*/gim,
+    (_m, ws, key) => `${ws}${key}=<redacted>`,
+  );
+  // Elsewhere: the label (a quote after it is allowed, as in a JSON key), then one run.
+  replace(
+    /\b(set-cookie|cookie)\b["']?\s*[:=]\s*["']?[^\s;"',]+(?:;[ \t]*[^\s;"',]+)*/gi,
     (_m, key) => `${key}=<redacted>`,
   );
 
