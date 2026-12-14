@@ -176,8 +176,11 @@ export function sanitizeText(text: string): { text: string; redacted: boolean } 
 // starts with a token name directly followed by `=`. Code has statements, keywords,
 // calls and spaces left of `=`. What comes after the `=` is never used to reject a
 // piece, so one odd value (JSON, spaces, quotes, brackets) cannot unblock the string.
-const NAME_START_RE = /^[A-Za-z0-9_.\-!#$%*+^|~[\]]+=/;
-const COOKIE_FLAG_RE = /^[A-Za-z][A-Za-z-]*$/;
+const NAME_START_RE = /^[A-Za-z0-9_.\-!#$%*+^|~:@/,[\]]+=/;
+// A bare piece: an attribute flag (`Secure`) or a cookie without a name, which browsers
+// print as the bare value. Statement keywords are not accepted as the first piece.
+const COOKIE_FLAG_RE = /^[A-Za-z0-9_.~%/:-]+$/;
+const CODE_KEYWORD_RE = /^(?:return|break|continue|debugger|else|do|try|finally|throw)$/;
 
 /**
  * Check whether the whole string is a cookie string (`k=v; k2=v2`, also Set-Cookie
@@ -191,11 +194,15 @@ function looksLikeCookieString(text: string): boolean {
   const parts = s.split('; ').filter((part) => part.trim());
   let pairs = 0;
   let flags = 0;
+  const isPair = (part: string): boolean => NAME_START_RE.test(part.trim());
+  const isBare = (part: string): boolean => COOKIE_FLAG_RE.test(part.trim());
   for (const part of parts) {
-    if (NAME_START_RE.test(part)) pairs += 1;
-    else if (COOKIE_FLAG_RE.test(part.trim())) flags += 1;
+    if (isPair(part)) pairs += 1;
+    else if (isBare(part)) flags += 1;
   }
-  return pairs >= 2 && NAME_START_RE.test(parts[0]) && (pairs + flags) * 2 >= parts.length;
+  const first = parts[0].trim();
+  const firstOk = isPair(first) || (isBare(first) && !CODE_KEYWORD_RE.test(first));
+  return pairs >= 2 && firstOk && (pairs + flags) * 2 >= parts.length;
 }
 
 /**

@@ -52,6 +52,22 @@ describe('sanitizeText: secrets stay hidden', () => {
     for (const c of cases) expect(sanitizeText(c).text, c).toBe(BLOCKED);
   });
 
+  it('blocks cookie strings with a nameless cookie, odd names or extra spaces', () => {
+    const cases = [
+      'xyz; foo=FAKEjjjj0001; bar=FAKEkkkk0002',
+      'a1b2; c3; foo=FAKEjjjj0001; bar=FAKEkkkk0002',
+      'foo:v2=FAKEjjjj0001; bar@x=FAKEkkkk0002',
+      'foo=FAKEjjjj0001;  bar=FAKEkkkk0002',
+    ];
+    for (const c of cases) expect(sanitizeText(c).text, c).toBe(BLOCKED);
+  });
+
+  it('keeps code that starts with a statement keyword', () => {
+    for (const c of ['return; a=1; b=2', 'break; x=1; y=2', 'x++; a=1; b=2']) {
+      expect(sanitizeText(c), c).toEqual({ text: c, redacted: false });
+    }
+  });
+
   it('redacts session cookies inside longer text even with odd neighbours', () => {
     const t =
       'dump: g_state={"i_l":0} PHPSESSID=FAKEaaaa1111 and connect.sid=s%3AFAKEbbbb2222 ' +
