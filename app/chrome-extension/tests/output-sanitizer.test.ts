@@ -115,7 +115,9 @@ describe('sanitizeText: odd cookie shapes and labels', () => {
     expect(r.text).toContain('dump:');
     expect(r.text).toContain('end');
   });
+});
 
+describe('sanitizeText: query strings and labelled headers', () => {
   it('does not expose secret query parameters', () => {
     const q = [
       '?a=1&token=FAKEiiii9999',
