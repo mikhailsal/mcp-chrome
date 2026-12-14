@@ -94,8 +94,8 @@ export function sanitizeAndLimitOutput(
 const SECRET_NAMES = [
   'access_token|refresh_token|id_token|api_key|apikey|password|passwd|pwd|secret',
   'sid|sidcc|apisid|sapisid|hsid|ssid|credential|auth|oauth|csrf|xsrf',
-  'connect\\.sid|asp\\.net_sessionid|__(?:secure|host)-[a-z0-9_-]*sid[a-z0-9_-]*',
-  '[a-z0-9_-]*(?:sessid|sessionid|session_id|session|token)',
+  'connect\\.sid|asp\\.net_sessionid|__(?:secure|host)-[a-z0-9_-]{0,64}sid[a-z0-9_-]{0,64}',
+  '[a-z0-9_-]{0,64}(?:sessid|sessionid|session_id|session|token|secret|password|passwd)',
 ].join('|');
 const SECRET_PARAM_RE = new RegExp(
   `(^|[?&;\\s"'])(${SECRET_NAMES})=("[^"]*"|'[^']*'|[^&#\\s;"']+)`,
@@ -152,8 +152,11 @@ export function sanitizeText(text: string): { text: string; redacted: boolean } 
 
   // 5a. Cookie / Set-Cookie header or assignment: hide the whole `a=b; c=d; Path=/` run,
   // not only the first pair. The run stops at whitespace that does not follow a `;`.
+  // `Cookie: ` with a space after the colon is a header: its value may hold spaces, quotes
+  // and commas, so it is hidden up to the end of the line. A quote after the label (JSON
+  // key) is allowed.
   replace(
-    /\b(set-cookie|cookie)\b\s*[:=]\s*"?[^\s;"',]+(?:;[ \t]*[^\s;"',]+)*/gi,
+    /\b(set-cookie|cookie)\b["']?(?::[ \t]+[^\r\n]*|\s*[:=]\s*["']?[^\s;"',]+(?:;[ \t]*[^\s;"',]+)*)/gi,
     (_m, key) => `${key}=<redacted>`,
   );
 
@@ -180,6 +183,9 @@ const NAME_START_RE = /^[A-Za-z0-9_.\-!#$%*+^|~:@/,[\]]+=/;
 // A bare piece: an attribute flag (`Secure`) or a cookie without a name, which browsers
 // print as the bare value. Statement keywords are not accepted as the first piece.
 const COOKIE_FLAG_RE = /^[A-Za-z0-9_.~%/:-]+$/;
+const COOKIE_ATTRIBUTE_RE = /^(?:Secure|HttpOnly|Partitioned|SameSite|Priority)$/i;
+const ODD_NAME_FIRST_RE = /^[^\s=;]+=/;
+const WRAPPING_QUOTES_RE = /^(["'`])([\s\S]*)\1$/;
 const CODE_KEYWORD_RE = /^(?:return|break|continue|debugger|else|do|try|finally|throw)$/;
 
 /**
@@ -188,21 +194,35 @@ const CODE_KEYWORD_RE = /^(?:return|break|continue|debugger|else|do|try|finally|
  * all pieces are `name=` pieces or bare flags such as `Secure`.
  */
 function looksLikeCookieString(text: string): boolean {
-  const s = (text || '').trim();
+  let s = (text || '').trim();
+  // JSON.stringify(document.cookie) wraps the cookie string in quotes.
+  const quoted = WRAPPING_QUOTES_RE.exec(s);
+  if (quoted) s = quoted[2].trim();
   if (!s.includes('=') || !s.includes('; ')) return false;
 
   const parts = s.split('; ').filter((part) => part.trim());
   let pairs = 0;
   let flags = 0;
+  let attributes = 0;
   const isPair = (part: string): boolean => NAME_START_RE.test(part.trim());
   const isBare = (part: string): boolean => COOKIE_FLAG_RE.test(part.trim());
   for (const part of parts) {
     if (isPair(part)) pairs += 1;
-    else if (isBare(part)) flags += 1;
+    else if (isBare(part)) {
+      flags += 1;
+      if (COOKIE_ATTRIBUTE_RE.test(part.trim())) attributes += 1;
+    }
   }
   const first = parts[0].trim();
-  const firstOk = isPair(first) || (isBare(first) && !CODE_KEYWORD_RE.test(first));
-  return pairs >= 2 && firstOk && (pairs + flags) * 2 >= parts.length;
+  // The first piece is a pair, a bare value, or a pair whose name has odd characters
+  // (no whitespace left of `=`). Words with spaces (`return x`) mean code.
+  const firstOk =
+    isPair(first) ||
+    ODD_NAME_FIRST_RE.test(first) ||
+    (isBare(first) && !CODE_KEYWORD_RE.test(first));
+  // One pair plus attribute flags is a Set-Cookie value.
+  const enough = pairs >= 2 || (pairs >= 1 && attributes >= 1);
+  return enough && firstOk && (pairs + flags) * 2 >= parts.length;
 }
 
 /**

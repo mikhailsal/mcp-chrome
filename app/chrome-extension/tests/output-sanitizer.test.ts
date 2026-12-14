@@ -62,6 +62,39 @@ describe('sanitizeText: secrets stay hidden', () => {
     for (const c of cases) expect(sanitizeText(c).text, c).toBe(BLOCKED);
   });
 
+  it('blocks a JSON-quoted cookie string and a Set-Cookie value with one pair', () => {
+    const cases = [
+      '"acct=FAKEjjjj0001; kdt=FAKEkkkk0002; ct0=FAKEllll0003"',
+      'x(1)=on; acct=FAKEjjjj0001; kdt=FAKEkkkk0002',
+      'acct=FAKEjjjj0001; Secure; HttpOnly',
+    ];
+    for (const c of cases) expect(sanitizeText(c).text, c).toBe(BLOCKED);
+  });
+
+  it('hides a labelled Cookie header whatever its values hold', () => {
+    const cases = [
+      'Cookie: g_state={"i_l":0}; acct=FAKEjjjj0001; kdt=FAKEkkkk0002',
+      'Set-Cookie: acct="FAKEjjjj0001"; Path=/; HttpOnly',
+      'Cookie: name=John Smith; acct=FAKEjjjj0001',
+      'Cookie: a=FAKEjjjj0001, b=FAKEkkkk0002',
+      '{"cookie":"acct=FAKEjjjj0001; kdt=FAKEkkkk0002"}',
+    ];
+    for (const c of cases) expect(sanitizeText(c).text, c).not.toMatch(/FAKE/);
+    const r = sanitizeText('ok\nCookie: a=1; b=2 c\nnext line');
+    expect(r.text).toContain('next line');
+  });
+
+  it('redacts compound secret names in URLs', () => {
+    const r = sanitizeText('https://example.com/cb?client_id=abc&client_secret=FAKEjjjj0001');
+    expect(r.text).not.toContain('FAKE');
+  });
+
+  it('stays fast on long strings that start many name matches', () => {
+    const start = Date.now();
+    sanitizeText('__Secure-' + 'sid'.repeat(30000));
+    expect(Date.now() - start).toBeLessThan(2000);
+  });
+
   it('keeps code that starts with a statement keyword', () => {
     for (const c of ['return; a=1; b=2', 'break; x=1; y=2', 'x++; a=1; b=2']) {
       expect(sanitizeText(c), c).toEqual({ text: c, redacted: false });
