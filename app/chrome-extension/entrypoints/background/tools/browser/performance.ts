@@ -32,11 +32,17 @@ interface TraceSessionState {
   startedAt: number;
   pageUrl?: string;
   listener: DebuggeeEvent;
-  stopResolver?: (value: { completed: boolean }) => void;
-  stopPromise?: Promise<{ completed: boolean }>;
+  stopResolver?: () => void;
+  stopRejecter?: (error: Error) => void;
+  stopPromise?: Promise<void>;
 }
 
 const sessions = new Map<number, TraceSessionState>();
+
+// After "Cancel" on the debugger bar Chrome never reports the end of the trace
+chrome.debugger?.onDetach?.addListener(({ tabId, sessionId }: chrome.debugger.DebuggerSession) => {
+  if (tabId && !sessionId) sessions.get(tabId)?.stopRejecter?.(new Error('Trace was cancelled.'));
+});
 const LAST_RESULTS = new Map<
   number,
   {
@@ -229,12 +235,24 @@ async function cleanupNativeTempFile(filePath: string): Promise<void> {
   }
 }
 
-function getOrCreateStopPromise(session: TraceSessionState): Promise<{ completed: boolean }> {
-  if (session.stopPromise) return session.stopPromise;
-  session.stopPromise = new Promise((resolve) => {
-    session.stopResolver = resolve;
-  });
+/** End the recording once, however many calls ask for it: Chrome refuses a second request. */
+function stopRecording(tabId: number, session: TraceSessionState): Promise<void> {
+  session.stopPromise ??= (async () => {
+    const completed = new Promise<void>((resolve, reject) => {
+      session.stopResolver = resolve;
+      session.stopRejecter = reject;
+    });
+    await Promise.all([completed, cdpSessionManager.sendCommand(tabId, 'Tracing.end')]);
+  })();
   return session.stopPromise;
+}
+
+/** Let go of the tab: stop listening and release the debugger. */
+async function endSession(tabId: number, session: TraceSessionState): Promise<void> {
+  if (sessions.get(tabId) !== session) return; // Another call has ended it already
+  chrome.debugger.onEvent.removeListener(session.listener);
+  sessions.delete(tabId);
+  await cdpSessionManager.detach(tabId, 'performance').catch(() => {});
 }
 
 /**
@@ -284,16 +302,15 @@ class PerformanceStartTraceTool extends BaseBrowserToolExecutor {
             }
           } else if (method === 'Tracing.tracingComplete') {
             state.recording = false;
-            state.stopResolver?.({ completed: true });
+            state.stopResolver?.();
           }
         },
       };
       chrome.debugger.onEvent.addListener(state.listener);
       sessions.set(tabId, state);
 
-      const cats = tracingCategories().join(',');
       await cdpSessionManager.sendCommand(tabId, 'Tracing.start', {
-        categories: cats,
+        categories: tracingCategories().join(','),
         options: 'record-as-much-as-possible',
         transferMode: 'ReportEvents',
       });
@@ -309,26 +326,13 @@ class PerformanceStartTraceTool extends BaseBrowserToolExecutor {
       if (autoStop) {
         try {
           await new Promise<void>((resolve) => setTimeout(resolve, clampedDuration));
-          if (state.recording) {
-            await cdpSessionManager.sendCommand(tabId, 'Tracing.end');
-            await getOrCreateStopPromise(state);
-            await state.stopPromise;
-          }
+          if (state.recording) await stopRecording(tabId, state);
         } catch {
           // best-effort stop
         }
 
         const metrics = await enablePerformanceMetrics(tabId);
-        try {
-          chrome.debugger.onEvent.removeListener(state.listener);
-        } catch {
-          // ignore
-        }
-        try {
-          await cdpSessionManager.detach(tabId, 'performance');
-        } catch {
-          // ignore
-        }
+        await endSession(tabId, state);
 
         const endedAt = Date.now();
         const trace = { traceEvents: state.events };
@@ -345,8 +349,6 @@ class PerformanceStartTraceTool extends BaseBrowserToolExecutor {
           saved,
           metrics,
         });
-        sessions.delete(tabId);
-
         return {
           content: [
             {
@@ -418,30 +420,17 @@ class PerformanceStopTraceTool extends BaseBrowserToolExecutor {
         };
       }
 
-      let stopResult: { completed: boolean } = { completed: false };
       if (session.recording) {
-        // End tracing and wait for completion signal
-        await cdpSessionManager.sendCommand(tabId, 'Tracing.end');
-        await getOrCreateStopPromise(session);
-        stopResult = await session.stopPromise!;
-      } else {
-        // Already auto-stopped; proceed to finalize without waiting
-        stopResult = { completed: true };
+        await stopRecording(tabId, session).catch(async (error) => {
+          // The trace is lost, for example after "Cancel" on the debugger bar. Let a new one start.
+          await endSession(tabId, session);
+          throw error;
+        });
       }
       // Fetch metrics before detach
       const metrics = await enablePerformanceMetrics(tabId);
 
-      // Cleanup event listener and detach
-      try {
-        chrome.debugger.onEvent.removeListener(session.listener);
-      } catch {
-        // ignore
-      }
-      try {
-        await cdpSessionManager.detach(tabId, 'performance');
-      } catch {
-        // ignore
-      }
+      await endSession(tabId, session);
 
       const endedAt = Date.now();
       const trace = { traceEvents: session.events };
@@ -467,8 +456,6 @@ class PerformanceStopTraceTool extends BaseBrowserToolExecutor {
         metrics,
       });
 
-      sessions.delete(tabId);
-
       return {
         content: [
           {
@@ -483,7 +470,7 @@ class PerformanceStopTraceTool extends BaseBrowserToolExecutor {
               endedAt,
               durationMs: endedAt - session.startedAt,
               url: session.pageUrl || '',
-              tracingCompleted: stopResult?.completed === true,
+              tracingCompleted: true,
             }),
           },
         ],

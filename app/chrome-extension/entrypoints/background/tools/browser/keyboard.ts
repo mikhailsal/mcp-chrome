@@ -18,6 +18,13 @@ interface KeyboardToolParams {
   frameId?: number; // target frame id for iframe support
 }
 
+/** Type the text into the focused element through the debugger. */
+async function insertText(tabId: number, text: string): Promise<void> {
+  await cdpSessionManager.withSession(tabId, 'keyboard', () =>
+    cdpSessionManager.sendCommand(tabId, 'Input.insertText', { text }),
+  );
+}
+
 const MODIFIER_KEY_TOKENS = new Set([
   'ctrl',
   'control',
@@ -224,7 +231,7 @@ class KeyboardTool extends BaseBrowserToolExecutor {
         }
 
         try {
-          await cdpSessionManager.sendCommand(tab.id, 'Input.insertText', { text: keys });
+          await insertText(tab.id, keys);
         } catch (error) {
           return createErrorResponse(
             `Error inserting text: ${error instanceof Error ? error.message : String(error)}`,

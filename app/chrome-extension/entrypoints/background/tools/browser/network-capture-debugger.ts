@@ -296,7 +296,7 @@ class NetworkDebuggerStartTool extends BaseBrowserToolExecutor {
       console.log(
         `NetworkDebuggerStartTool: Debugger detached from tab ${source.tabId}, reason: ${reason}. Cleaning up.`,
       );
-      // Potentially inform the user or log the result if the detachment was unexpected
+      cdpSessionManager.detach(source.tabId, 'network-capture').catch(() => {});
       this.cleanupCapture(source.tabId); // Ensure cleanup happens
     }
   }
@@ -599,7 +599,6 @@ class NetworkDebuggerStartTool extends BaseBrowserToolExecutor {
 
     const responseBodyPromise = (async () => {
       try {
-        // Will attach temporarily if needed
         const result = (await cdpSessionManager.sendCommand(
           tabId,
           'Network.getResponseBody',

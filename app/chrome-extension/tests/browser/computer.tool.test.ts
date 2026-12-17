@@ -34,6 +34,7 @@ vi.mock('@/utils/cdp-session-manager', () => ({
     attach: vi.fn().mockResolvedValue(undefined),
     detach: vi.fn().mockResolvedValue(undefined),
     sendCommand: vi.fn().mockResolvedValue({}),
+    sendAs: vi.fn().mockResolvedValue({}),
   },
 }));
 

@@ -69,9 +69,9 @@ class FileUploadTool extends BaseBrowserToolExecutor {
 
       // Use shared CDP session manager to attach/do work/detach safely
       await cdpSessionManager.withSession(tabId, 'file-upload', async () => {
-        // Enable necessary CDP domains
+        // Not Runtime.enable: the tab stays attached after this, and chrome_console gets the
+        // earlier messages only from the call that switches the domain on
         await cdpSessionManager.sendCommand(tabId, 'DOM.enable', {});
-        await cdpSessionManager.sendCommand(tabId, 'Runtime.enable', {});
 
         // Get the document
         const { root } = (await cdpSessionManager.sendCommand(tabId, 'DOM.getDocument', {

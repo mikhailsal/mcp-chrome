@@ -8,6 +8,8 @@ export interface ScreenshotContext {
   // Viewport dimensions (CSS pixels)
   viewportWidth: number;
   viewportHeight: number;
+  // True when the page itself reported the viewport size (not derived from the image)
+  viewportMeasured?: boolean;
   // Device pixel ratio at capture time (optional, for reference)
   devicePixelRatio?: number;
   // Hostname of the page when the screenshot was taken (used for domain safety checks)
