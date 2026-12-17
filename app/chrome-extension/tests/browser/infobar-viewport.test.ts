@@ -215,3 +215,112 @@ describe('actions the viewport check leaves alone', () => {
     );
   });
 });
+
+// Value: protects=which actions read a screenshot point (drag start, zoom, scroll, type) get the size check
+// Value: fails_when=a READS_COORDINATES row is dropped or ref/selector stops overriding coordinates
+// Value: why_new=existing tests cover only left_click, ref and resize_page; seam=none; no_claim=none beyond protects
+describe('which actions use screenshot coordinates', () => {
+  it.each([
+    [{ action: 'left_click_drag', startCoordinates: { x: 1, y: 1 } }, true],
+    [{ action: 'left_click_drag', startCoordinates: { x: 1, y: 1 }, startRef: 'r' }, false],
+    [{ action: 'zoom', region: { x0: 0, y0: 0, x1: 5, y1: 5 } }, true],
+    [{ action: 'scroll', coordinates: { x: 1, y: 1 } }, true],
+    [{ action: 'scroll', coordinates: { x: 1, y: 1 }, ref: 'r' }, false],
+    [{ action: 'hover', coordinates: { x: 1, y: 1 }, selector: '#a' }, false],
+    [{ action: 'screenshot' }, false],
+  ])('%j -> %s', (args, expected) => {
+    expect(m.usesScreenshotCoordinates(args)).toBe(expected);
+  });
+});
+
+// Value: protects=the page keeps the debugger bar while one of several owners still uses the tab
+// Value: fails_when=an immediate detach by one owner closes the session under the other one
+// Value: why_new=existing tests never release one owner of two; seam=none; no_claim=none beyond protects
+describe('debugger session owners', () => {
+  it('stays attached until the last owner has left and the pause is over', async () => {
+    await m.cdpSessionManager.attach(TAB, 'a');
+    await m.cdpSessionManager.attach(TAB, 'b');
+    await m.cdpSessionManager.detach(TAB, 'a', { immediate: true });
+
+    await vi.advanceTimersByTimeAsync(m.DEBUGGER_LINGER_MS + 1_000);
+    expect(browser.attached.has(TAB)).toBe(true);
+
+    await m.cdpSessionManager.detach(TAB, 'b');
+    await vi.advanceTimersByTimeAsync(m.DEBUGGER_LINGER_MS + 1_000);
+    expect(browser.attached.has(TAB)).toBe(false);
+  });
+});
+
+// Value: protects=a page that never stays still still yields an image; the click guard decides later
+// Value: fails_when=the retry loop becomes unbounded or throws after the last attempt
+// Value: why_new=existing retry test resizes once only; seam=none; no_claim=none beyond protects
+describe('screenshot of a page that keeps resizing', () => {
+  it('gives up after three attempts and returns the last measured size', async () => {
+    let height = 600;
+    browser.onCapture = () => browser.resizeTo((height += 10));
+
+    const shot = await run(m.captureViewport(TAB));
+
+    expect(browser.capturedHeights).toHaveLength(3);
+    expect(shot.dataUrl).toBe('data:image/png;base64,png');
+    expect(shot.viewport).not.toBeNull();
+  });
+});
+
+// Value: protects=viewport falls back to layout metrics, and an unanswering page yields null without hanging
+// Value: fails_when=the fallback or the read timeout is removed, so capture throws or never ends
+// Value: why_new=fake always answers Runtime.evaluate; seam=none; no_claim=real Chrome metrics (mocked CDP)
+describe('viewport read fallbacks', () => {
+  const answer = (handler: (method: string) => Promise<unknown>) =>
+    vi
+      .mocked(chrome.debugger.sendCommand)
+      .mockImplementation((async (_t: unknown, method: string) => handler(method)) as never);
+
+  it('uses layout metrics when Runtime.evaluate returns nothing', async () => {
+    answer(async (method) =>
+      method === 'Page.getLayoutMetrics'
+        ? { cssLayoutViewport: { clientWidth: 900, clientHeight: 500 } }
+        : method === 'Page.captureScreenshot'
+          ? { data: 'png' }
+          : {},
+    );
+
+    const shot = await run(m.captureViewport(TAB));
+
+    expect(shot.viewport).toMatchObject({ width: 900, height: 500 });
+  });
+
+  it('returns no size when the page never answers', async () => {
+    answer((method) =>
+      method === 'Page.captureScreenshot'
+        ? Promise.resolve({ data: 'png' })
+        : new Promise(() => {}),
+    );
+
+    const shot = await run(m.captureViewport(TAB));
+
+    expect(shot.viewport).toBeNull();
+  });
+});
+
+// Value: protects=a screenshot with a requested size reports that size and never leaves the tab resized
+// Value: fails_when=the emulation override is not cleared; the tab stays attached, so nothing else clears it
+// Value: why_new=no test took a screenshot with width/height; seam=none; no_claim=real re-layout (mocked CDP)
+describe('screenshot with a requested size', () => {
+  it('reports the requested size and gives the page its own size back', async () => {
+    const shot = await run(m.captureViewport(TAB, { width: 800, height: 600 }));
+
+    expect(shot.viewport).toMatchObject({ width: 800, height: 600 });
+    expect(browser.attached.has(TAB)).toBe(true);
+    expect(browser.emulated).toBeNull();
+  });
+
+  it('gives the page its own size back when the capture fails', async () => {
+    browser.onCapture = () => {
+      throw new Error('capture failed');
+    };
+
+    await expect(run(m.captureViewport(TAB, { width: 800 }))).rejects.toThrow('capture failed');
+    expect(browser.emulated).toBeNull();
+  });
+});

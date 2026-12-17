@@ -20,6 +20,8 @@ export class FakeDebuggerBrowser {
   capturedHeights: number[] = [];
   barEnabled = true;
   attachError: Error | null = null;
+  /** Size set by Emulation.setDeviceMetricsOverride, until it is cleared or the tab is detached. */
+  emulated: { width: number; height: number } | null = null;
   onCapture: (() => void) | null = null;
   private listeners: DetachListener[] = [];
   private closing: ReturnType<typeof setTimeout> | undefined;
@@ -42,13 +44,19 @@ export class FakeDebuggerBrowser {
 
   private detach(tabId: number): void {
     if (!this.attached.delete(tabId)) throw new Error('Debugger is not attached');
+    this.emulated = null;
     if (this.attached.size > 0) return;
     this.closing = setTimeout(() => this.resizeTo(FULL_HEIGHT), BAR_LEAVES_MS);
   }
 
-  private send(tabId: number, method: string): unknown {
+  private send(tabId: number, method: string, params?: object): unknown {
     if (!this.attached.has(tabId)) throw new Error('Debugger is not attached');
-    if (method === 'Runtime.evaluate') return { result: { value: [WIDTH, this.height, 1] } };
+    if (method === 'Emulation.setDeviceMetricsOverride') {
+      this.emulated = params as { width: number; height: number };
+    }
+    if (method === 'Emulation.clearDeviceMetricsOverride') this.emulated = null;
+    const { width, height } = this.emulated ?? { width: WIDTH, height: this.height };
+    if (method === 'Runtime.evaluate') return { result: { value: [width, height, 1] } };
     if (method === 'Page.captureScreenshot') {
       this.capturedHeights.push(this.height);
       this.onCapture?.();
@@ -71,8 +79,8 @@ export class FakeDebuggerBrowser {
       getTargets: vi.fn(async () => [...this.attached].map((tabId) => ({ tabId, attached: true }))),
       attach: vi.fn(async ({ tabId }: { tabId: number }) => this.attach(tabId)),
       detach: vi.fn(async ({ tabId }: { tabId: number }) => this.detach(tabId)),
-      sendCommand: vi.fn(async ({ tabId }: { tabId: number }, method: string) =>
-        this.send(tabId, method),
+      sendCommand: vi.fn(async ({ tabId }: { tabId: number }, method: string, params?: object) =>
+        this.send(tabId, method, params),
       ),
       onDetach: { addListener: (listener: DetachListener) => this.listeners.push(listener) },
     };
