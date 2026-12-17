@@ -10,6 +10,8 @@ import {
   compressImage,
 } from '../../../../utils/image-utils';
 import { screenshotContextManager } from '@/utils/screenshot-context';
+import { readViewportFromPage, type Viewport } from '@/utils/viewport';
+import { captureViewport } from './viewport-capture';
 
 // Screenshot-specific constants
 const SCREENSHOT_CONSTANTS = {
@@ -245,46 +247,7 @@ class ScreenshotTool extends BaseBrowserToolExecutor {
     const warnings: string[] = [];
     let originalScroll: { x: number; y: number } | null = null;
     let didPreparePage = false;
-    let pageDetails: ScreenshotPageDetails | undefined;
-
-    const readLiveViewportDetails = async (): Promise<Partial<ScreenshotPageDetails> | null> => {
-      try {
-        await this.injectContentScript(tab.id!, ['inject-scripts/screenshot-helper.js']);
-        const helperDetails = await this.sendMessageToTab(tab.id!, {
-          action: TOOL_MESSAGE_TYPES.SCREENSHOT_GET_PAGE_DETAILS,
-        });
-        return assertValidPageDetails(helperDetails);
-      } catch {
-        // Fall back to a direct page probe below when helper injection is unavailable.
-      }
-
-      try {
-        const [result] = await chrome.scripting.executeScript({
-          target: { tabId: tab.id! },
-          world: 'MAIN',
-          func: () => ({
-            totalWidth: Math.max(
-              document.documentElement?.scrollWidth || 0,
-              document.body?.scrollWidth || 0,
-              window.innerWidth,
-            ),
-            totalHeight: Math.max(
-              document.documentElement?.scrollHeight || 0,
-              document.body?.scrollHeight || 0,
-              window.innerHeight,
-            ),
-            viewportWidth: window.innerWidth,
-            viewportHeight: window.innerHeight,
-            devicePixelRatio: window.devicePixelRatio || 1,
-            currentScrollX: window.scrollX,
-            currentScrollY: window.scrollY,
-          }),
-        });
-        return (result?.result as Partial<ScreenshotPageDetails> | undefined) || null;
-      } catch {
-        return null;
-      }
-    };
+    let measured: Viewport | null = null;
 
     const updateScreenshotContext = async (imageDataUrl: string) => {
       try {
@@ -299,9 +262,10 @@ class ScreenshotTool extends BaseBrowserToolExecutor {
         screenshotContextManager.setContext(tab.id!, {
           screenshotWidth: dimensions.width,
           screenshotHeight: dimensions.height,
-          viewportWidth: pageDetails?.viewportWidth ?? finalImageWidthCss ?? dimensions.width,
-          viewportHeight: pageDetails?.viewportHeight ?? finalImageHeightCss ?? dimensions.height,
-          devicePixelRatio: pageDetails?.devicePixelRatio,
+          viewportWidth: measured?.width ?? finalImageWidthCss ?? dimensions.width,
+          viewportHeight: measured?.height ?? finalImageHeightCss ?? dimensions.height,
+          viewportMeasured: Boolean(measured),
+          devicePixelRatio: measured?.devicePixelRatio,
           hostname,
         });
       } catch (contextError) {
@@ -319,70 +283,12 @@ class ScreenshotTool extends BaseBrowserToolExecutor {
       if (isSimpleViewport) {
         // Strategy A: try CDP first (works on any page, doesn't require focus)
         try {
-          const tabId = tab.id!;
-          const { cdpSessionManager } = await import('@/utils/cdp-session-manager');
-          await cdpSessionManager.withSession(tabId, 'screenshot', async () => {
-            const wantResize = args.width || args.height;
-
-            if (wantResize) {
-              const emulateW = Math.round(args.width || args.height! * (16 / 9));
-              const emulateH = Math.round(args.height || args.width! * (9 / 16));
-              await cdpSessionManager.sendCommand(tabId, 'Emulation.setDeviceMetricsOverride', {
-                width: emulateW,
-                height: emulateH,
-                deviceScaleFactor: 0,
-                mobile: false,
-              });
-              // Allow the page to re-layout at the new viewport size
-              await new Promise((resolve) => setTimeout(resolve, 150));
-            }
-
-            try {
-              const metrics: any = await cdpSessionManager.sendCommand(
-                tabId,
-                'Page.getLayoutMetrics',
-                {},
-              );
-              const viewport = metrics?.layoutViewport ||
-                metrics?.visualViewport || {
-                  clientWidth: 800,
-                  clientHeight: 600,
-                  pageX: 0,
-                  pageY: 0,
-                };
-              const shot: any = await cdpSessionManager.sendCommand(
-                tabId,
-                'Page.captureScreenshot',
-                { format: 'png' },
-              );
-              const base64Data = typeof shot?.data === 'string' ? shot.data : '';
-              if (!base64Data) {
-                throw new Error('CDP Page.captureScreenshot returned empty data');
-              }
-              finalImageDataUrl = `data:image/png;base64,${base64Data}`;
-              finalImageWidthCss = Math.round(viewport.clientWidth || 800);
-              finalImageHeightCss = Math.round(viewport.clientHeight || 600);
-
-              const liveViewport = await readLiveViewportDetails();
-              if (liveViewport?.viewportWidth && liveViewport?.viewportHeight) {
-                pageDetails = {
-                  totalWidth: liveViewport.totalWidth ?? liveViewport.viewportWidth,
-                  totalHeight: liveViewport.totalHeight ?? liveViewport.viewportHeight,
-                  viewportWidth: liveViewport.viewportWidth,
-                  viewportHeight: liveViewport.viewportHeight,
-                  devicePixelRatio: liveViewport.devicePixelRatio ?? 1,
-                  currentScrollX: liveViewport.currentScrollX ?? 0,
-                  currentScrollY: liveViewport.currentScrollY ?? 0,
-                };
-              }
-            } finally {
-              if (wantResize) {
-                await cdpSessionManager
-                  .sendCommand(tabId, 'Emulation.clearDeviceMetricsOverride', {})
-                  .catch(() => {});
-              }
-            }
+          const capture = await captureViewport(tab.id!, {
+            width: args.width,
+            height: args.height,
           });
+          finalImageDataUrl = capture.dataUrl;
+          measured = capture.viewport;
         } catch (cdpError) {
           console.warn('CDP viewport capture failed, falling back to captureVisibleTab:', cdpError);
         }
@@ -396,6 +302,7 @@ class ScreenshotTool extends BaseBrowserToolExecutor {
             const bitmap = await createImageBitmapFromUrl(finalImageDataUrl);
             finalImageWidthCss = bitmap.width;
             finalImageHeightCss = bitmap.height;
+            measured = await readViewportFromPage(tab.id!);
           } catch (captureError) {
             console.warn('captureVisibleTab also failed:', captureError);
           }
@@ -426,7 +333,12 @@ class ScreenshotTool extends BaseBrowserToolExecutor {
         const rawPageDetails = await this.sendMessageToTab(tab.id!, {
           action: TOOL_MESSAGE_TYPES.SCREENSHOT_GET_PAGE_DETAILS,
         });
-        pageDetails = assertValidPageDetails(rawPageDetails);
+        const pageDetails = assertValidPageDetails(rawPageDetails);
+        measured = {
+          width: pageDetails.viewportWidth,
+          height: pageDetails.viewportHeight,
+          devicePixelRatio: pageDetails.devicePixelRatio,
+        };
         originalScroll = { x: pageDetails.currentScrollX, y: pageDetails.currentScrollY };
 
         if (fullPage) {

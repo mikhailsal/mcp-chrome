@@ -20,6 +20,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Clicks by screenshot coordinates no longer land beside the target because of Chrome's "started debugging this browser" bar, which resizes the page when it appears and leaves. Screenshots wait until the page has settled, the debugger stays attached for a minute between calls so the bar does not flicker, and `chrome_computer` refuses coordinates when the page size differs from the last screenshot and asks for a new one.
 - `chrome_javascript` no longer hides program code, CSS, HTML or prose that merely contains `a = b; c = d` as "Cookie/query string data". Only text that is entirely shaped like a cookie or query string (`name=value; name=value`, `name=value&name=value`) is blocked, whatever the values contain; a `Cookie:` or `Set-Cookie:` value inside longer text is redacted in full, and `sessionid` parameters are redacted too.
 - Registering the native host no longer drops extension ids that the manifest already allowed, and allows this checkout's unpacked builds, so a dev build keeps connecting after a reinstall of `mcp-chrome-bridge`.
 - A second Chrome profile no longer fails to start its bridge because port 12306 is taken.

@@ -4,6 +4,7 @@ import { TOOL_NAMES } from 'chrome-mcp-shared';
 import { ERROR_MESSAGES, TIMEOUTS } from '@/common/constants';
 import { TOOL_MESSAGE_TYPES } from '@/common/message-types';
 import { clickTool, fillTool } from './interaction';
+import { domainChangedError, withScreenshotViewport } from './coordinate-guard';
 import { keyboardTool } from './keyboard';
 import { screenshotTool } from './screenshot';
 import { screenshotContextManager, scaleCoordinates } from '@/utils/screenshot-context';
@@ -84,8 +85,8 @@ class CDPHelper {
     await cdpSessionManager.attach(tabId, 'computer');
   }
 
-  static async detach(tabId: number): Promise<void> {
-    await cdpSessionManager.detach(tabId, 'computer');
+  static async detach(tabId: number, options?: { immediate?: boolean }): Promise<void> {
+    await cdpSessionManager.detach(tabId, 'computer', options);
   }
 
   static async send(tabId: number, method: string, params?: object): Promise<any> {
@@ -234,7 +235,9 @@ class ComputerTool extends BaseBrowserToolExecutor {
         return createErrorResponse(ERROR_MESSAGES.TAB_NOT_FOUND + ': Active tab has no ID');
 
       // Execute the action and capture frame on success
-      const result = await this.executeAction(params, tab);
+      const result = await withScreenshotViewport(tab.id, params, () =>
+        this.executeAction(params, tab),
+      );
 
       // Trigger auto-capture on successful actions (except screenshot which is read-only)
       if (!result.isError && params.action !== 'screenshot' && params.action !== 'wait') {
@@ -334,7 +337,7 @@ class ComputerTool extends BaseBrowserToolExecutor {
               screenHeight: Math.round(h),
             });
           } finally {
-            await CDPHelper.detach(tab.id);
+            await CDPHelper.detach(tab.id, { immediate: true });
           }
         } catch (e) {
           // Fallback: window resize
@@ -415,26 +418,8 @@ class ComputerTool extends BaseBrowserToolExecutor {
               'Provide ref or selector or coordinates for hover, or failed to resolve target',
           );
         }
-        {
-          const stale = ((): any => {
-            if (!params.coordinates) return null;
-            const getHostname = (url: string): string => {
-              try {
-                return new URL(url).hostname;
-              } catch {
-                return '';
-              }
-            };
-            const currentHostname = getHostname(tab.url || '');
-            const ctx = screenshotContextManager.getContext(tab.id!);
-            const contextHostname = (ctx as any)?.hostname as string | undefined;
-            if (contextHostname && contextHostname !== currentHostname) {
-              return createErrorResponse(
-                `Security check failed: Domain changed since last screenshot (from ${contextHostname} to ${currentHostname}) during hover. Capture a new screenshot or use ref/selector.`,
-              );
-            }
-            return null;
-          })();
+        if (params.coordinates) {
+          const stale = domainChangedError(tab, 'hover');
           if (stale) return stale;
         }
 
@@ -525,27 +510,8 @@ class ComputerTool extends BaseBrowserToolExecutor {
         }
         if (!params.coordinates)
           return createErrorResponse('Provide ref, selector, or coordinates for click action');
-        {
-          const stale = ((): any => {
-            const getHostname = (url: string): string => {
-              try {
-                return new URL(url).hostname;
-              } catch {
-                return '';
-              }
-            };
-            const currentHostname = getHostname(tab.url || '');
-            const ctx = screenshotContextManager.getContext(tab.id!);
-            const contextHostname = (ctx as any)?.hostname as string | undefined;
-            if (contextHostname && contextHostname !== currentHostname) {
-              return createErrorResponse(
-                `Security check failed: Domain changed since last screenshot (from ${contextHostname} to ${currentHostname}) during ${params.action}. Capture a new screenshot or use ref/selector.`,
-              );
-            }
-            return null;
-          })();
-          if (stale) return stale;
-        }
+        const stale = domainChangedError(tab, params.action);
+        if (stale) return stale;
         const coord = project(params.coordinates)!;
         // Prefer DOM path via existing click tool
         const domResult = await clickTool.execute({
@@ -669,26 +635,8 @@ class ComputerTool extends BaseBrowserToolExecutor {
           }
         }
         if (!coord) return createErrorResponse('Failed to resolve coordinates from ref/selector');
-        {
-          const stale = ((): any => {
-            if (!params.coordinates) return null;
-            const getHostname = (url: string): string => {
-              try {
-                return new URL(url).hostname;
-              } catch {
-                return '';
-              }
-            };
-            const currentHostname = getHostname(tab.url || '');
-            const ctx = screenshotContextManager.getContext(tab.id!);
-            const contextHostname = (ctx as any)?.hostname as string | undefined;
-            if (contextHostname && contextHostname !== currentHostname) {
-              return createErrorResponse(
-                `Security check failed: Domain changed since last screenshot (from ${contextHostname} to ${currentHostname}) during ${params.action}. Capture a new screenshot or use ref/selector.`,
-              );
-            }
-            return null;
-          })();
+        if (params.coordinates) {
+          const stale = domainChangedError(tab, params.action);
           if (stale) return stale;
         }
         try {
@@ -753,26 +701,8 @@ class ComputerTool extends BaseBrowserToolExecutor {
           ? project(params.startCoordinates)!
           : (undefined as any);
         let end = params.coordinates ? project(params.coordinates)! : (undefined as any);
-        {
-          const stale = ((): any => {
-            if (!params.startCoordinates && !params.coordinates) return null;
-            const getHostname = (url: string): string => {
-              try {
-                return new URL(url).hostname;
-              } catch {
-                return '';
-              }
-            };
-            const currentHostname = getHostname(tab.url || '');
-            const ctx = screenshotContextManager.getContext(tab.id!);
-            const contextHostname = (ctx as any)?.hostname as string | undefined;
-            if (contextHostname && contextHostname !== currentHostname) {
-              return createErrorResponse(
-                `Security check failed: Domain changed since last screenshot (from ${contextHostname} to ${currentHostname}) during left_click_drag. Capture a new screenshot or use ref/selector.`,
-              );
-            }
-            return null;
-          })();
+        if (params.startCoordinates || params.coordinates) {
+          const stale = domainChangedError(tab, 'left_click_drag');
           if (stale) return stale;
         }
         if (params.startRef || params.ref) {
@@ -871,26 +801,8 @@ class ComputerTool extends BaseBrowserToolExecutor {
           }
         }
         if (!coord) return createErrorResponse('Failed to resolve scroll coordinates');
-        {
-          const stale = ((): any => {
-            if (!params.coordinates) return null;
-            const getHostname = (url: string): string => {
-              try {
-                return new URL(url).hostname;
-              } catch {
-                return '';
-              }
-            };
-            const currentHostname = getHostname(tab.url || '');
-            const ctx = screenshotContextManager.getContext(tab.id!);
-            const contextHostname = (ctx as any)?.hostname as string | undefined;
-            if (contextHostname && contextHostname !== currentHostname) {
-              return createErrorResponse(
-                `Security check failed: Domain changed since last screenshot (from ${contextHostname} to ${currentHostname}) during scroll. Capture a new screenshot or use ref/selector.`,
-              );
-            }
-            return null;
-          })();
+        if (params.coordinates) {
+          const stale = domainChangedError(tab, 'scroll');
           if (stale) return stale;
         }
         const direction = params.scrollDirection || 'down';
@@ -947,24 +859,7 @@ class ComputerTool extends BaseBrowserToolExecutor {
               timeout: TIMEOUTS.DEFAULT_WAIT * 5,
             });
           } else if (params.coordinates) {
-            const stale = ((): any => {
-              const getHostname = (url: string): string => {
-                try {
-                  return new URL(url).hostname;
-                } catch {
-                  return '';
-                }
-              };
-              const currentHostname = getHostname(tab.url || '');
-              const ctx = screenshotContextManager.getContext(tab.id!);
-              const contextHostname = (ctx as any)?.hostname as string | undefined;
-              if (contextHostname && contextHostname !== currentHostname) {
-                return createErrorResponse(
-                  `Security check failed: Domain changed since last screenshot (from ${contextHostname} to ${currentHostname}) during type. Capture a new screenshot or use ref/selector.`,
-                );
-              }
-              return null;
-            })();
+            const stale = domainChangedError(tab, 'type');
             if (stale) return stale;
 
             const focusResult = await clickTool.execute({
@@ -1252,23 +1147,8 @@ class ComputerTool extends BaseBrowserToolExecutor {
         }
 
         // Security check: verify domain hasn't changed since last screenshot
-        {
-          const getHostname = (url: string): string => {
-            try {
-              return new URL(url).hostname;
-            } catch {
-              return '';
-            }
-          };
-          const ctx = screenshotContextManager.getContext(tab.id!);
-          const contextHostname = (ctx as any)?.hostname as string | undefined;
-          const currentHostname = getHostname(tab.url || '');
-          if (contextHostname && contextHostname !== currentHostname) {
-            return createErrorResponse(
-              `Security check failed: Domain changed since last screenshot (from ${contextHostname} to ${currentHostname}) during zoom. Capture a new screenshot first.`,
-            );
-          }
-        }
+        const stale = domainChangedError(tab, 'zoom', 'Capture a new screenshot first.');
+        if (stale) return stale;
 
         try {
           await CDPHelper.attach(tab.id);

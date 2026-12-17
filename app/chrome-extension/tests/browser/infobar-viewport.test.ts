@@ -1,0 +1,217 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { ToolResult } from '@/common/tool-handler';
+import { BAR_HEIGHT, FakeDebuggerBrowser, FULL_HEIGHT, WIDTH } from './fake-debugger-browser';
+
+const TAB = 7;
+const WITH_BAR = FULL_HEIGHT - BAR_HEIGHT;
+const done: ToolResult = { content: [{ type: 'text', text: 'done' }], isError: false };
+
+/** Fresh module instances on top of a fresh browser model. */
+async function load(browser: FakeDebuggerBrowser) {
+  vi.resetModules();
+  browser.install();
+  const { cdpSessionManager, DEBUGGER_LINGER_MS } = await import('@/utils/cdp-session-manager');
+  const { captureViewport } =
+    await import('@/entrypoints/background/tools/browser/viewport-capture');
+  const guard = await import('@/entrypoints/background/tools/browser/coordinate-guard');
+  const { screenshotContextManager } = await import('@/utils/screenshot-context');
+  return {
+    cdpSessionManager,
+    DEBUGGER_LINGER_MS,
+    captureViewport,
+    ...guard,
+    screenshotContextManager,
+  };
+}
+
+/** Drive fake time until the promise settles. */
+async function run<T>(promise: Promise<T>): Promise<T> {
+  let settled = false;
+  const tracked = promise.finally(() => {
+    settled = true;
+  });
+  tracked.catch(() => {});
+  for (let i = 0; i < 1_000 && !settled; i += 1) await vi.advanceTimersByTimeAsync(10);
+  return tracked;
+}
+
+let browser: FakeDebuggerBrowser;
+let m: Awaited<ReturnType<typeof load>>;
+
+const click = { action: 'left_click', coordinates: { x: 1, y: 2 } };
+
+function rememberScreenshot(height: number, measured = true): void {
+  m.screenshotContextManager.setContext(TAB, {
+    screenshotWidth: 1200,
+    screenshotHeight: 517,
+    viewportWidth: WIDTH,
+    viewportHeight: height,
+    viewportMeasured: measured,
+    hostname: 'example.com',
+  });
+}
+
+beforeEach(async () => {
+  vi.useFakeTimers();
+  browser = new FakeDebuggerBrowser();
+  m = await load(browser);
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+describe('screenshot and the debugger bar', () => {
+  it('waits for the bar and reports the size the image was taken at', async () => {
+    const shot = await run(m.captureViewport(TAB));
+
+    expect(browser.capturedHeights).toEqual([WITH_BAR]);
+    expect(shot.viewport).toMatchObject({ width: WIDTH, height: WITH_BAR });
+  });
+
+  it('takes the image again when the page was resized while it was taken', async () => {
+    browser.onCapture = () => {
+      browser.onCapture = null;
+      browser.resizeTo(600);
+    };
+
+    const shot = await run(m.captureViewport(TAB));
+
+    expect(browser.capturedHeights).toEqual([WITH_BAR, 600]);
+    expect(shot.viewport?.height).toBe(600);
+  });
+
+  it('works when Chrome never shows the bar', async () => {
+    browser.barEnabled = false;
+
+    const shot = await run(m.captureViewport(TAB));
+
+    expect(shot.viewport?.height).toBe(FULL_HEIGHT);
+  });
+});
+
+describe('debugger session', () => {
+  it('keeps the page still between calls and lets the bar go after the pause', async () => {
+    await run(m.captureViewport(TAB));
+    await vi.advanceTimersByTimeAsync(m.DEBUGGER_LINGER_MS - 5_000);
+    await run(m.captureViewport(TAB));
+    expect(browser.resizes).toBe(1);
+
+    await vi.advanceTimersByTimeAsync(m.DEBUGGER_LINGER_MS - 1_000);
+    expect(browser.attached.has(TAB)).toBe(true);
+    await vi.advanceTimersByTimeAsync(7_000);
+    expect(browser.attached.has(TAB)).toBe(false);
+    expect(browser.height).toBe(FULL_HEIGHT);
+  });
+
+  it('detaches at once on request', async () => {
+    await m.cdpSessionManager.attach(TAB, 'computer');
+    await m.cdpSessionManager.detach(TAB, 'computer', { immediate: true });
+
+    expect(browser.attached.has(TAB)).toBe(false);
+  });
+
+  it('does not lose a session that starts while the old one is closing', async () => {
+    await m.cdpSessionManager.attach(TAB, 'a');
+    const closing = m.cdpSessionManager.detach(TAB, 'a', { immediate: true });
+    const opening = m.cdpSessionManager.attach(TAB, 'b');
+    await Promise.all([closing, opening]);
+
+    await expect(m.cdpSessionManager.sendCommand(TAB, 'Page.enable')).resolves.toEqual({});
+    expect(browser.attached.has(TAB)).toBe(true);
+  });
+
+  it('attaches only once for two callers at the same time', async () => {
+    await Promise.all([m.cdpSessionManager.attach(TAB, 'a'), m.cdpSessionManager.attach(TAB, 'b')]);
+
+    expect(chrome.debugger.attach).toHaveBeenCalledTimes(1);
+  });
+
+  it('attaches anew after the user cancelled debugging, and waits for the new bar', async () => {
+    await run(m.captureViewport(TAB));
+    browser.cancel();
+
+    const shot = await run(m.captureViewport(TAB));
+
+    expect(shot.viewport?.height).toBe(WITH_BAR);
+    expect(chrome.debugger.attach).toHaveBeenCalledTimes(2);
+  });
+
+  it('waits for the bar again after another tab brought it up a moment ago', async () => {
+    await m.cdpSessionManager.attach(99, 'other-session');
+
+    const shot = await run(m.captureViewport(TAB));
+
+    expect(shot.viewport?.height).toBe(WITH_BAR);
+  });
+});
+
+describe('action by screenshot coordinates', () => {
+  it('brings the bar back first when it left after the screenshot', async () => {
+    rememberScreenshot(WITH_BAR);
+    const heights: number[] = [];
+
+    const result = await run(
+      m.withScreenshotViewport(TAB, click, async () => {
+        heights.push(browser.height);
+        return done;
+      }),
+    );
+
+    expect(result).toBe(done);
+    expect(heights).toEqual([WITH_BAR]);
+  });
+
+  it('refuses to act when the page has another size than on the screenshot', async () => {
+    rememberScreenshot(FULL_HEIGHT);
+    const action = vi.fn().mockResolvedValue(done);
+
+    const result = await run(m.withScreenshotViewport(TAB, click, action));
+
+    expect(action).not.toHaveBeenCalled();
+    expect(result.isError).toBe(true);
+    expect((result.content[0] as { text: string }).text).toContain(
+      `from ${WIDTH}x${FULL_HEIGHT} to ${WIDTH}x${WITH_BAR}`,
+    );
+  });
+
+  it('compares sizes without a debugger when the tab cannot be attached', async () => {
+    browser.attachError = new Error('busy');
+    rememberScreenshot(FULL_HEIGHT);
+    expect(await run(m.withScreenshotViewport(TAB, click, async () => done))).toBe(done);
+
+    rememberScreenshot(WITH_BAR);
+    const result = await run(m.withScreenshotViewport(TAB, click, async () => done));
+    expect(result.isError).toBe(true);
+  });
+});
+
+describe('actions the viewport check leaves alone', () => {
+  it.each([
+    ['ref wins over coordinates', { ...click, ref: 'ref_1' }],
+    ['no coordinates', { action: 'key' }],
+    ['page size, not a point', { action: 'resize_page', coordinates: { x: 800, y: 600 } }],
+  ])('does not interfere: %s', async (_name, args) => {
+    rememberScreenshot(FULL_HEIGHT);
+
+    expect(await run(m.withScreenshotViewport(TAB, args, async () => done))).toBe(done);
+    expect(chrome.debugger.attach).not.toHaveBeenCalled();
+  });
+
+  it('does not judge by a size the page never reported', async () => {
+    rememberScreenshot(FULL_HEIGHT, false);
+
+    expect(await run(m.withScreenshotViewport(TAB, click, async () => done))).toBe(done);
+  });
+
+  it('reports a changed domain', () => {
+    rememberScreenshot(FULL_HEIGHT);
+    const tab = (url: string) => ({ id: TAB, url }) as chrome.tabs.Tab;
+
+    expect(m.domainChangedError(tab('https://example.com/a'), 'scroll')).toBeNull();
+    const error = m.domainChangedError(tab('https://evil.test/'), 'scroll');
+    expect((error?.content[0] as { text: string }).text).toContain(
+      'Domain changed since last screenshot (from example.com to evil.test) during scroll.',
+    );
+  });
+});
