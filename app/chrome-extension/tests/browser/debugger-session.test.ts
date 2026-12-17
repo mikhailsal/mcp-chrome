@@ -166,3 +166,22 @@ it('closes at once after the last owner when one of them asked for it', async ()
 
   expect(browser.attached.has(TAB)).toBe(false);
 });
+
+// Value: protects=new iframes do not stay paused while the tab waits attached for the next call
+// Value: fails_when=a capture ends without turning auto-attach off and the tab stays attached
+// Value: why_new=capture tests have a working command; seam=none; no_claim=real pausing (mocked CDP)
+it('closes at once after a capture that cannot turn auto-attach off', async () => {
+  await startWorker();
+  const { networkDebuggerStartTool: start, networkDebuggerStopTool: stop } =
+    await import('@/entrypoints/background/tools/browser/network-capture-debugger');
+  vi.mocked(chrome.tabs.query).mockResolvedValue([
+    { id: TAB, url: 'https://example.com/' },
+  ] as never);
+  expect((await start.execute({})).isError).toBe(false);
+  expect(browser.attached.has(TAB)).toBe(true);
+  browser.failing.add('Target.setAutoAttach');
+
+  await stop.execute();
+
+  expect(browser.attached.has(TAB)).toBe(false);
+});

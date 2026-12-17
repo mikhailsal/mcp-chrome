@@ -69,13 +69,31 @@ async function withEmulatedSize<T>(
   }
 }
 
+const lastCapture = new Map<number, Promise<unknown>>();
+
+/**
+ * One capture of a tab at a time. A capture may give the page another size: an overlapping one
+ * would be taken at that size, and Chrome could put the size back after it was cleared.
+ */
+async function inTurn<T>(tabId: number, capture: () => Promise<T>): Promise<T> {
+  const turn = (lastCapture.get(tabId) ?? Promise.resolve()).then(capture, capture);
+  lastCapture.set(tabId, turn);
+  try {
+    return await turn;
+  } finally {
+    if (lastCapture.get(tabId) === turn) lastCapture.delete(tabId);
+  }
+}
+
 /** Screenshot of the visible page area through the debugger. Works for unfocused windows. */
 export async function captureViewport(
   tabId: number,
   size: { width?: number; height?: number } = {},
 ): Promise<ViewportCapture> {
-  return cdpSessionManager.withSession(tabId, OWNER, () =>
-    withEmulatedSize(tabId, size, () => captureSteady(tabId)),
+  return inTurn(tabId, () =>
+    cdpSessionManager.withSession(tabId, OWNER, () =>
+      withEmulatedSize(tabId, size, () => captureSteady(tabId)),
+    ),
   );
 }
 

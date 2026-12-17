@@ -134,7 +134,8 @@ export class ChildTargetTracker {
     // Turn auto-attach off first so no new target is paused waiting for us.
     await cdpSessionManager
       .sendCommand(tabId, 'Target.setAutoAttach', AUTO_ATTACH_OFF)
-      .catch(() => undefined);
+      // New targets would stay paused for as long as the tab stays attached
+      .catch(() => cdpSessionManager.closeWhenFree(tabId));
     for (const sessionId of sessionIds) {
       await cdpSessionManager
         .sendCommand(tabId, 'Network.disable', undefined, sessionId)

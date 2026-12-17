@@ -13,6 +13,7 @@ const POLL_MS = 50;
 const SETTLE_TIMEOUT_MS = 1_500;
 /** A page blocked by a dialog never answers. */
 const READ_TIMEOUT_MS = 1_000;
+const WORLD_NAME = 'chrome-mcp-viewport';
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
@@ -30,11 +31,26 @@ function toViewport(width: unknown, height: unknown, dpr?: unknown): Viewport | 
   };
 }
 
+/**
+ * Reads the size in a world of its own. A page may define `innerHeight` itself, for example
+ * `var innerHeight = window.innerHeight`, and that copy does not follow a resize.
+ */
 async function evaluateViewport(tabId: number): Promise<Viewport | null> {
+  const { frameTree } = await cdpSessionManager.sendCommand<{
+    frameTree: { frame: { id: string } };
+  }>(tabId, 'Page.getFrameTree');
+  // Chrome returns the same world for the same name until the page navigates
+  const { executionContextId } = await cdpSessionManager.sendCommand<{
+    executionContextId: number;
+  }>(tabId, 'Page.createIsolatedWorld', { frameId: frameTree.frame.id, worldName: WORLD_NAME });
   const answer = await cdpSessionManager.sendCommand<{ result?: { value?: unknown[] } }>(
     tabId,
     'Runtime.evaluate',
-    { expression: '[innerWidth, innerHeight, devicePixelRatio]', returnByValue: true },
+    {
+      expression: '[innerWidth, innerHeight, devicePixelRatio]',
+      contextId: executionContextId,
+      returnByValue: true,
+    },
   );
   const value = answer?.result?.value;
   return Array.isArray(value) ? toViewport(value[0], value[1], value[2]) : null;

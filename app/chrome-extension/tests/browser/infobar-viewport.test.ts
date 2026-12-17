@@ -254,6 +254,17 @@ describe('screenshot of a page that keeps resizing', () => {
   });
 });
 
+// Value: protects=a click is refused after a resize also on a page that defines its own innerHeight
+// Value: fails_when=the size is read among the page's own variables, so a stale copy hides the resize
+// Value: why_new=other tests have no page variables; seam=none; no_claim=real script worlds (mocked CDP)
+it('reads the real size when the page has its own innerHeight', async () => {
+  browser.pageInnerHeight = FULL_HEIGHT;
+
+  const shot = await run(m.captureViewport(TAB));
+
+  expect(shot.viewport).toMatchObject({ width: WIDTH, height: WITH_BAR });
+});
+
 // Value: protects=viewport falls back to layout metrics, and an unanswering page yields null without hanging
 // Value: fails_when=the fallback or the read timeout is removed, so capture throws or never ends
 // Value: why_new=fake always answers Runtime.evaluate; seam=none; no_claim=real Chrome metrics (mocked CDP)
@@ -299,6 +310,23 @@ describe('screenshot with a requested size', () => {
 
     expect(shot.viewport).toMatchObject({ width: 800, height: 600 });
     expect(browser.attached.has(TAB)).toBe(true);
+    expect(browser.emulated).toBeNull();
+  });
+
+  // Value: protects=screenshots taken at once each show their own size, also after a failed one
+  // Value: fails_when=captures of one tab overlap, so one is taken at the size another one asked for
+  // Value: why_new=other tests take one at a time; seam=none; no_claim=Chrome putting a size back (mocked)
+  it('takes screenshots of one tab in turn', async () => {
+    browser.failing.add('Page.captureScreenshot');
+    const failed = m.captureViewport(TAB, { width: 300, height: 300 }).catch(() => 'failed');
+    const small = m.captureViewport(TAB, { width: 800, height: 600 });
+    const own = m.captureViewport(TAB);
+
+    expect(await run(failed)).toBe('failed');
+    browser.failing.clear();
+
+    expect((await run(small)).viewport).toMatchObject({ width: 800, height: 600 });
+    expect((await run(own)).viewport).toMatchObject({ width: WIDTH, height: WITH_BAR });
     expect(browser.emulated).toBeNull();
   });
 

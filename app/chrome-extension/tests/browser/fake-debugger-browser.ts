@@ -18,6 +18,7 @@ export async function run<T>(promise: Promise<T>): Promise<T> {
 }
 
 type DetachListener = (source: { tabId?: number; sessionId?: string }, reason: string) => void;
+type EventListener = (source: { tabId?: number }, method: string, params?: object) => void;
 
 /**
  * Model of Chrome around `chrome.debugger`: attaching returns at once and shrinks the page
@@ -34,9 +35,12 @@ export class FakeDebuggerBrowser {
   /** Size set by Emulation.setDeviceMetricsOverride, until it is cleared or the tab is detached. */
   emulated: { width: number; height: number } | null = null;
   onCapture: (() => void) | null = null;
+  /** The page's own `innerHeight` variable, which hides the real one from code in the page. */
+  pageInnerHeight: number | null = null;
   /** Protocol methods that fail, as on a page that has just navigated. */
   failing = new Set<string>();
   private listeners: DetachListener[] = [];
+  private eventListeners = new Set<EventListener>();
   private closing: ReturnType<typeof setTimeout> | undefined;
 
   resizeTo(height: number): void {
@@ -70,7 +74,13 @@ export class FakeDebuggerBrowser {
     }
     if (method === 'Emulation.clearDeviceMetricsOverride') this.emulated = null;
     const { width, height } = this.emulated ?? { width: WIDTH, height: this.height };
-    if (method === 'Runtime.evaluate') return { result: { value: [width, height, 1] } };
+    if (method === 'Page.getFrameTree') return { frameTree: { frame: { id: 'main' } } };
+    if (method === 'Page.createIsolatedWorld') return { executionContextId: 2 };
+    if (method === 'Runtime.evaluate') {
+      const isolated = (params as { contextId?: number }).contextId === 2;
+      const seen = isolated ? height : (this.pageInnerHeight ?? height);
+      return { result: { value: [width, seen, 1] } };
+    }
     if (method === 'Page.getLayoutMetrics') {
       return { cssLayoutViewport: { clientWidth: width, clientHeight: height } };
     }
@@ -80,6 +90,11 @@ export class FakeDebuggerBrowser {
       return { data: 'png' };
     }
     return {};
+  }
+
+  /** Deliver a protocol event of the tab. */
+  emit(tabId: number, method: string, params: object = {}): void {
+    for (const listener of [...this.eventListeners]) listener({ tabId }, method, params);
   }
 
   /** The user presses "Cancel" on the bar. */
@@ -100,7 +115,10 @@ export class FakeDebuggerBrowser {
         this.send(tabId, method, params),
       ),
       onDetach: { addListener: (listener: DetachListener) => this.listeners.push(listener) },
-      onEvent: { addListener: vi.fn(), removeListener: vi.fn() },
+      onEvent: {
+        addListener: vi.fn((listener: EventListener) => this.eventListeners.add(listener)),
+        removeListener: vi.fn((listener: EventListener) => this.eventListeners.delete(listener)),
+      },
     };
     (chromeApi.tabs as Record<string, unknown>).get = vi.fn(async (id: number) => ({
       id,
