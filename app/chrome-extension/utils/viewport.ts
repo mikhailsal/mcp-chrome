@@ -52,7 +52,8 @@ async function layoutViewport(tabId: number): Promise<Viewport | null> {
 
 /** Read the viewport through the debugger. `null` when the page does not answer. */
 export async function readViewport(tabId: number): Promise<Viewport | null> {
-  const read = async () => (await evaluateViewport(tabId)) ?? (await layoutViewport(tabId));
+  const read = async () =>
+    (await evaluateViewport(tabId).catch(() => null)) ?? (await layoutViewport(tabId));
   const timeout = sleep(READ_TIMEOUT_MS).then(() => null);
   return Promise.race([read().catch(() => null), timeout]);
 }
@@ -72,7 +73,7 @@ export async function readViewportFromPage(tabId: number): Promise<Viewport | nu
 /**
  * Wait until the viewport of an attached tab stops changing and return its size.
  * `attach()` resolves before the debugger bar appears, so right after it the page still has
- * its old size.
+ * its old size. `null` when the page does not answer.
  */
 export async function settleViewport(tabId: number): Promise<Viewport | null> {
   const startedAt = Date.now();
@@ -82,7 +83,7 @@ export async function settleViewport(tabId: number): Promise<Viewport | null> {
   while (current && Date.now() - startedAt < SETTLE_TIMEOUT_MS) {
     await sleep(POLL_MS);
     const next = await readViewport(tabId);
-    if (!next) return current;
+    if (!next) return null;
     const steady = sameViewport(current, next);
     current = next;
     if (!steady) changed = true;

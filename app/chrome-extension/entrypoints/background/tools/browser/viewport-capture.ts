@@ -1,12 +1,21 @@
 import { cdpSessionManager } from '@/utils/cdp-session-manager';
-import { readViewport, sameViewport, settleViewport, type Viewport } from '@/utils/viewport';
+import {
+  readViewport,
+  readViewportFromPage,
+  sameViewport,
+  settleViewport,
+  type Viewport,
+} from '@/utils/viewport';
 
 const MAX_ATTEMPTS = 3;
 const EMULATION_RELAYOUT_MS = 150;
 
 export interface ViewportCapture {
   dataUrl: string;
-  /** Size the page had while the image was taken; `null` when the page did not report it. */
+  /**
+   * Size the page had while the image was taken. `null` when the page did not report it or
+   * was being resized: coordinates from this image cannot be placed on the page.
+   */
   viewport: Viewport | null;
 }
 
@@ -28,10 +37,10 @@ async function captureSteady(tabId: number): Promise<ViewportCapture> {
     const before = await settleViewport(tabId);
     const dataUrl = await capturePng(tabId);
     const after = before && (await readViewport(tabId));
-    if (!before || !after || sameViewport(before, after)) return { dataUrl, viewport: before };
-    // Never resting (for example the user drags the window border): the click guard
-    // compares sizes again before it trusts coordinates from this image.
-    if (attempt >= MAX_ATTEMPTS) return { dataUrl, viewport: before };
+    if (!before || !after) return { dataUrl, viewport: null };
+    if (sameViewport(before, after)) return { dataUrl, viewport: before };
+    // Never resting, for example while the user drags the window border
+    if (attempt >= MAX_ATTEMPTS) return { dataUrl, viewport: null };
   }
 }
 
@@ -54,7 +63,8 @@ async function withEmulatedSize<T>(
   } finally {
     await cdpSessionManager
       .sendCommand(tabId, 'Emulation.clearDeviceMetricsOverride', {})
-      .catch(() => {});
+      // The page would keep this size for as long as the tab stays attached
+      .catch(() => cdpSessionManager.closeWhenFree(tabId));
   }
 }
 
@@ -66,4 +76,27 @@ export async function captureViewport(
   return cdpSessionManager.withSession(tabId, 'screenshot', () =>
     withEmulatedSize(tabId, size, () => captureSteady(tabId)),
   );
+}
+
+async function windowShowing(tabId: number): Promise<number> {
+  const tab = await chrome.tabs.get(tabId);
+  if (tab.active) return tab.windowId;
+  throw new Error(
+    `Tab ${tabId} is in the background and the debugger cannot capture it (DevTools may be open on it). ` +
+      'Switch to the tab or close DevTools, then take the screenshot again.',
+  );
+}
+
+/**
+ * Screenshot without the debugger. Chrome photographs whichever tab its window shows, so a
+ * background tab is an error: the image would be of another page.
+ */
+export async function captureVisiblePage(tabId: number): Promise<ViewportCapture> {
+  const windowId = await windowShowing(tabId);
+  const before = await readViewportFromPage(tabId);
+  const dataUrl = await chrome.tabs.captureVisibleTab(windowId, { format: 'png' });
+  const after = await readViewportFromPage(tabId);
+  await windowShowing(tabId);
+  const steady = before && after && sameViewport(before, after);
+  return { dataUrl, viewport: steady ? before : null };
 }

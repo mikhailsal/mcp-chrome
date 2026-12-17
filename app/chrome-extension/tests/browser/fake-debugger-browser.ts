@@ -6,6 +6,17 @@ export const WIDTH = 1714;
 const BAR_APPEARS_MS = 130;
 const BAR_LEAVES_MS = 5_000;
 
+/** Drive fake time until the promise settles. */
+export async function run<T>(promise: Promise<T>): Promise<T> {
+  let settled = false;
+  const tracked = promise.finally(() => {
+    settled = true;
+  });
+  tracked.catch(() => {});
+  for (let i = 0; i < 1_000 && !settled; i += 1) await vi.advanceTimersByTimeAsync(10);
+  return tracked;
+}
+
 type DetachListener = (source: { tabId?: number; sessionId?: string }, reason: string) => void;
 
 /**
@@ -23,6 +34,8 @@ export class FakeDebuggerBrowser {
   /** Size set by Emulation.setDeviceMetricsOverride, until it is cleared or the tab is detached. */
   emulated: { width: number; height: number } | null = null;
   onCapture: (() => void) | null = null;
+  /** Protocol methods that fail, as on a page that has just navigated. */
+  failing = new Set<string>();
   private listeners: DetachListener[] = [];
   private closing: ReturnType<typeof setTimeout> | undefined;
 
@@ -51,12 +64,16 @@ export class FakeDebuggerBrowser {
 
   private send(tabId: number, method: string, params?: object): unknown {
     if (!this.attached.has(tabId)) throw new Error('Debugger is not attached');
+    if (this.failing.has(method)) throw new Error(`${method} failed`);
     if (method === 'Emulation.setDeviceMetricsOverride') {
       this.emulated = params as { width: number; height: number };
     }
     if (method === 'Emulation.clearDeviceMetricsOverride') this.emulated = null;
     const { width, height } = this.emulated ?? { width: WIDTH, height: this.height };
     if (method === 'Runtime.evaluate') return { result: { value: [width, height, 1] } };
+    if (method === 'Page.getLayoutMetrics') {
+      return { cssLayoutViewport: { clientWidth: width, clientHeight: height } };
+    }
     if (method === 'Page.captureScreenshot') {
       this.capturedHeights.push(this.height);
       this.onCapture?.();
@@ -83,7 +100,10 @@ export class FakeDebuggerBrowser {
         this.send(tabId, method, params),
       ),
       onDetach: { addListener: (listener: DetachListener) => this.listeners.push(listener) },
+      onEvent: { addListener: vi.fn(), removeListener: vi.fn() },
     };
+    // No answer about the tab: the tools keep the one they were called with
+    (chromeApi.tabs as Record<string, unknown>).get = vi.fn(async () => null);
     chromeApi.scripting = {
       executeScript: vi.fn(async () => [{ result: [WIDTH, this.height, 1] }]),
     };

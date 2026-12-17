@@ -1,11 +1,26 @@
 type OwnerTag = string;
+/** Who holds a session, and how many times each owner attached to it. */
+type Owners = Map<OwnerTag, number>;
 
 interface TabSessionState {
-  refCount: number;
-  owners: Set<OwnerTag>;
-  attachedByUs: boolean;
+  owners: Owners;
   /** Set while nobody uses the session and it only waits to be reused or closed. */
   lingerTimer?: ReturnType<typeof setTimeout>;
+  /** The session must not linger: it holds a state that only a detach drops. */
+  closeWhenFree?: boolean;
+}
+
+function hold(owners: Owners, owner: OwnerTag, times = 1): void {
+  owners.set(owner, (owners.get(owner) ?? 0) + times);
+}
+
+/** Returns false when the owner does not hold the session. */
+function release(owners: Owners, owner: OwnerTag): boolean {
+  const times = owners.get(owner);
+  if (!times) return false;
+  if (times === 1) owners.delete(owner);
+  else owners.set(owner, times - 1);
+  return true;
 }
 
 const DEBUGGER_PROTOCOL_VERSION = '1.3';
@@ -26,6 +41,8 @@ const INFOBAR_SURVIVES_DETACH_MS = 4_500;
 
 export class CDPSessionManager {
   private sessions = new Map<number, TabSessionState>();
+  /** Owners that were still at work when the user pressed "Cancel" on the debugger bar. */
+  private cancelled = new Map<number, Owners>();
   private queues = new Map<number, Promise<void>>();
   private lastDetachAt = 0;
   private infobarRequestedAtMs = 0;
@@ -35,9 +52,12 @@ export class CDPSessionManager {
     chrome.debugger?.onDetach?.addListener(
       (source: chrome.debugger.DebuggerSession, reason?: string) => {
         if (typeof source.tabId !== 'number' || source.sessionId) return;
+        const owners = this.sessions.get(source.tabId)?.owners;
         this.forget(source.tabId);
+        if (reason !== 'canceled_by_user') return;
         // "Cancel" removes the bar at once, without the usual 5 seconds
-        if (reason === 'canceled_by_user') this.lastDetachAt = 0;
+        this.lastDetachAt = 0;
+        if (owners?.size) this.rememberCancelled(source.tabId, owners);
       },
     );
   }
@@ -50,12 +70,18 @@ export class CDPSessionManager {
     return this.infobarRequestedAtMs;
   }
 
-  private getState(tabId: number): TabSessionState | undefined {
-    return this.sessions.get(tabId);
+  private rememberCancelled(tabId: number, owners: Owners): void {
+    const known: Owners = this.cancelled.get(tabId) ?? new Map();
+    for (const [owner, times] of owners) hold(known, owner, times);
+    this.cancelled.set(tabId, known);
   }
 
-  private setState(tabId: number, state: TabSessionState) {
-    this.sessions.set(tabId, state);
+  /** Returns true when this release belongs to a session the user has cancelled. */
+  private releaseCancelled(tabId: number, owner: OwnerTag): boolean {
+    const owners = this.cancelled.get(tabId);
+    if (!owners || !release(owners, owner)) return false;
+    if (owners.size === 0) this.cancelled.delete(tabId);
+    return true;
   }
 
   private forget(tabId: number): void {
@@ -86,28 +112,18 @@ export class CDPSessionManager {
   }
 
   private async attachNow(tabId: number, owner: OwnerTag): Promise<void> {
-    const state = this.getState(tabId);
-    if (state && state.attachedByUs) {
+    const state = this.sessions.get(tabId);
+    if (state) {
       clearTimeout(state.lingerTimer);
       state.lingerTimer = undefined;
-      state.refCount += 1;
-      state.owners.add(owner);
+      hold(state.owners, owner);
       return;
     }
 
     // Check existing attachments
     const targets = await chrome.debugger.getTargets();
-    const existing = targets.find((t) => t.tabId === tabId && t.attached);
-    if (existing) {
-      if (existing.extensionId === chrome.runtime.id) {
-        // Already attached by us (e.g., previous tool). Adopt and refcount.
-        this.setState(tabId, {
-          refCount: state ? state.refCount + 1 : 1,
-          owners: new Set([...(state?.owners || []), owner]),
-          attachedByUs: true,
-        });
-        return;
-      }
+    const attached = targets.some((t) => t.tabId === tabId && t.attached);
+    if (attached && !(await this.endForgottenSession(tabId))) {
       // Another client (DevTools/other extension) is attached
       throw new Error(
         `Debugger is already attached to tab ${tabId} by another client (e.g., DevTools/extension)`,
@@ -119,7 +135,28 @@ export class CDPSessionManager {
       this.sessions.size > 0 || Date.now() - this.lastDetachAt < INFOBAR_SURVIVES_DETACH_MS;
     await chrome.debugger.attach({ tabId }, DEBUGGER_PROTOCOL_VERSION);
     if (!infobarVisible) this.infobarRequestedAtMs = Date.now();
-    this.setState(tabId, { refCount: 1, owners: new Set([owner]), attachedByUs: true });
+    this.sessions.set(tabId, { owners: new Map([[owner, 1]]) });
+  }
+
+  /**
+   * A restarted service worker has forgotten its sessions, but Chrome still keeps them for
+   * the extension. Chrome ends only our own session here: for a tab held by DevTools or
+   * another extension the call fails.
+   */
+  private async endForgottenSession(tabId: number): Promise<boolean> {
+    try {
+      await chrome.debugger.detach({ tabId });
+    } catch {
+      return false;
+    }
+    this.lastDetachAt = Date.now();
+    return true;
+  }
+
+  /** The session holds a state that only a detach drops, so it must not linger. */
+  closeWhenFree(tabId: number): void {
+    const state = this.sessions.get(tabId);
+    if (state) state.closeWhenFree = true;
   }
 
   /**
@@ -133,35 +170,31 @@ export class CDPSessionManager {
     options: { immediate?: boolean } = {},
   ): Promise<void> {
     await this.exclusive(tabId, async () => {
-      const state = this.getState(tabId);
-      if (!state) return; // Nothing to do
-
-      // Update ownership/refcount
-      state.owners.delete(owner);
-      state.refCount = Math.max(0, state.refCount - 1);
-      if (state.refCount > 0) return; // Still in use by other owners
+      if (this.releaseCancelled(tabId, owner)) return;
+      const state = this.sessions.get(tabId);
+      if (!state || !release(state.owners, owner)) return; // Nothing to do
+      if (options.immediate) state.closeWhenFree = true;
+      if (state.owners.size > 0) return; // Still in use by other owners
 
       // We are the last owner
       clearTimeout(state.lingerTimer);
-      if (options.immediate) {
-        await this.closeSession(tabId, state);
+      if (state.closeWhenFree) {
+        await this.closeSession(tabId);
         return;
       }
       state.lingerTimer = setTimeout(() => {
         void this.exclusive(tabId, async () => {
           // Attached again, or replaced, while the timer was firing
-          if (this.getState(tabId) !== state || state.refCount > 0) return;
-          await this.closeSession(tabId, state);
+          if (this.sessions.get(tabId) !== state || state.owners.size > 0) return;
+          await this.closeSession(tabId);
         });
       }, DEBUGGER_LINGER_MS);
     });
   }
 
-  private async closeSession(tabId: number, state: TabSessionState): Promise<void> {
+  private async closeSession(tabId: number): Promise<void> {
     try {
-      if (state.attachedByUs) {
-        await chrome.debugger.detach({ tabId });
-      }
+      await chrome.debugger.detach({ tabId });
     } catch {
       // Best-effort detach; ignore
     } finally {
@@ -189,6 +222,9 @@ export class CDPSessionManager {
    * cross-origin iframe attached through `Target.setAutoAttach` with `flatten: true`).
    * A child session only exists while the tab stays attached, so there is no
    * one-shot fallback for it.
+   *
+   * After "Cancel" on the debugger bar the commands of the interrupted work fail: a one-shot
+   * attach would bring back the bar the user has just dismissed.
    */
   async sendCommand<T = any>(
     tabId: number,
@@ -196,15 +232,18 @@ export class CDPSessionManager {
     params?: object,
     sessionId?: string,
   ): Promise<T> {
-    const state = this.getState(tabId);
+    const state = this.sessions.get(tabId);
     if (sessionId) {
-      if (!state || !state.attachedByUs) {
+      if (!state) {
         throw new Error(`Debugger is not attached to tab ${tabId}; child session is gone`);
       }
       return (await chrome.debugger.sendCommand({ tabId, sessionId }, method, params)) as T;
     }
-    if (state && state.attachedByUs && state.refCount > 0) {
+    if (state && state.owners.size > 0) {
       return (await chrome.debugger.sendCommand({ tabId }, method, params)) as T;
+    }
+    if (!state && this.cancelled.has(tabId)) {
+      throw new Error(`Debugging of tab ${tabId} was cancelled in Chrome's debugger bar`);
     }
     // Fallback: temporary session (reuses a lingering one)
     return await this.withSession<T>(tabId, `send:${method}`, async () => {

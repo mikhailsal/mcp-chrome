@@ -235,8 +235,8 @@ class ComputerTool extends BaseBrowserToolExecutor {
         return createErrorResponse(ERROR_MESSAGES.TAB_NOT_FOUND + ': Active tab has no ID');
 
       // Execute the action and capture frame on success
-      const result = await withScreenshotViewport(tab.id, params, () =>
-        this.executeAction(params, tab),
+      const result = await withScreenshotViewport(tab, params, (current) =>
+        this.executeAction(params, current),
       );
 
       // Trigger auto-capture on successful actions (except screenshot which is read-only)

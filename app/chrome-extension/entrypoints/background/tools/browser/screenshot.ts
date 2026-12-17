@@ -10,8 +10,8 @@ import {
   compressImage,
 } from '../../../../utils/image-utils';
 import { screenshotContextManager } from '@/utils/screenshot-context';
-import { readViewportFromPage, type Viewport } from '@/utils/viewport';
-import { captureViewport } from './viewport-capture';
+import { type Viewport } from '@/utils/viewport';
+import { captureViewport, captureVisiblePage } from './viewport-capture';
 
 // Screenshot-specific constants
 const SCREENSHOT_CONSTANTS = {
@@ -296,13 +296,9 @@ class ScreenshotTool extends BaseBrowserToolExecutor {
         // Strategy B: fall back to captureVisibleTab (requires tab to be visible)
         if (!finalImageDataUrl) {
           try {
-            finalImageDataUrl = await chrome.tabs.captureVisibleTab(tab.windowId, {
-              format: 'png',
-            });
-            const bitmap = await createImageBitmapFromUrl(finalImageDataUrl);
-            finalImageWidthCss = bitmap.width;
-            finalImageHeightCss = bitmap.height;
-            measured = await readViewportFromPage(tab.id!);
+            const capture = await captureVisiblePage(tab.id!);
+            finalImageDataUrl = capture.dataUrl;
+            measured = capture.viewport;
           } catch (captureError) {
             console.warn('captureVisibleTab also failed:', captureError);
           }
@@ -376,9 +372,9 @@ class ScreenshotTool extends BaseBrowserToolExecutor {
         } else {
           // Fallback: visible area via content script path (should not normally reach here)
           this.logInfo('Capturing visible area...');
-          finalImageDataUrl = await chrome.tabs.captureVisibleTab(tab.windowId, { format: 'png' });
-          finalImageWidthCss = pageDetails.viewportWidth;
-          finalImageHeightCss = pageDetails.viewportHeight;
+          const capture = await captureVisiblePage(tab.id!);
+          finalImageDataUrl = capture.dataUrl;
+          measured = capture.viewport;
         }
       }
 

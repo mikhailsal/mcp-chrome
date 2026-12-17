@@ -1,8 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ToolResult } from '@/common/tool-handler';
-import { BAR_HEIGHT, FakeDebuggerBrowser, FULL_HEIGHT, WIDTH } from './fake-debugger-browser';
+import { BAR_HEIGHT, FakeDebuggerBrowser, FULL_HEIGHT, run, WIDTH } from './fake-debugger-browser';
 
 const TAB = 7;
+const tab = { id: TAB, url: 'https://example.com/' } as chrome.tabs.Tab;
 const WITH_BAR = FULL_HEIGHT - BAR_HEIGHT;
 const done: ToolResult = { content: [{ type: 'text', text: 'done' }], isError: false };
 
@@ -24,29 +25,18 @@ async function load(browser: FakeDebuggerBrowser) {
   };
 }
 
-/** Drive fake time until the promise settles. */
-async function run<T>(promise: Promise<T>): Promise<T> {
-  let settled = false;
-  const tracked = promise.finally(() => {
-    settled = true;
-  });
-  tracked.catch(() => {});
-  for (let i = 0; i < 1_000 && !settled; i += 1) await vi.advanceTimersByTimeAsync(10);
-  return tracked;
-}
-
 let browser: FakeDebuggerBrowser;
 let m: Awaited<ReturnType<typeof load>>;
 
 const click = { action: 'left_click', coordinates: { x: 1, y: 2 } };
 
-function rememberScreenshot(height: number, measured = true): void {
+function rememberScreenshot(height: number): void {
   m.screenshotContextManager.setContext(TAB, {
     screenshotWidth: 1200,
     screenshotHeight: 517,
     viewportWidth: WIDTH,
     viewportHeight: height,
-    viewportMeasured: measured,
+    viewportMeasured: true,
     hostname: 'example.com',
   });
 }
@@ -152,7 +142,7 @@ describe('action by screenshot coordinates', () => {
     const heights: number[] = [];
 
     const result = await run(
-      m.withScreenshotViewport(TAB, click, async () => {
+      m.withScreenshotViewport(tab, click, async () => {
         heights.push(browser.height);
         return done;
       }),
@@ -166,7 +156,7 @@ describe('action by screenshot coordinates', () => {
     rememberScreenshot(FULL_HEIGHT);
     const action = vi.fn().mockResolvedValue(done);
 
-    const result = await run(m.withScreenshotViewport(TAB, click, action));
+    const result = await run(m.withScreenshotViewport(tab, click, action));
 
     expect(action).not.toHaveBeenCalled();
     expect(result.isError).toBe(true);
@@ -178,10 +168,10 @@ describe('action by screenshot coordinates', () => {
   it('compares sizes without a debugger when the tab cannot be attached', async () => {
     browser.attachError = new Error('busy');
     rememberScreenshot(FULL_HEIGHT);
-    expect(await run(m.withScreenshotViewport(TAB, click, async () => done))).toBe(done);
+    expect(await run(m.withScreenshotViewport(tab, click, async () => done))).toBe(done);
 
     rememberScreenshot(WITH_BAR);
-    const result = await run(m.withScreenshotViewport(TAB, click, async () => done));
+    const result = await run(m.withScreenshotViewport(tab, click, async () => done));
     expect(result.isError).toBe(true);
   });
 });
@@ -194,22 +184,16 @@ describe('actions the viewport check leaves alone', () => {
   ])('does not interfere: %s', async (_name, args) => {
     rememberScreenshot(FULL_HEIGHT);
 
-    expect(await run(m.withScreenshotViewport(TAB, args, async () => done))).toBe(done);
+    expect(await run(m.withScreenshotViewport(tab, args, async () => done))).toBe(done);
     expect(chrome.debugger.attach).not.toHaveBeenCalled();
-  });
-
-  it('does not judge by a size the page never reported', async () => {
-    rememberScreenshot(FULL_HEIGHT, false);
-
-    expect(await run(m.withScreenshotViewport(TAB, click, async () => done))).toBe(done);
   });
 
   it('reports a changed domain', () => {
     rememberScreenshot(FULL_HEIGHT);
-    const tab = (url: string) => ({ id: TAB, url }) as chrome.tabs.Tab;
+    const tabAt = (url: string) => ({ id: TAB, url }) as chrome.tabs.Tab;
 
-    expect(m.domainChangedError(tab('https://example.com/a'), 'scroll')).toBeNull();
-    const error = m.domainChangedError(tab('https://evil.test/'), 'scroll');
+    expect(m.domainChangedError(tabAt('https://example.com/a'), 'scroll')).toBeNull();
+    const error = m.domainChangedError(tabAt('https://evil.test/'), 'scroll');
     expect((error?.content[0] as { text: string }).text).toContain(
       'Domain changed since last screenshot (from example.com to evil.test) during scroll.',
     );
@@ -217,15 +201,18 @@ describe('actions the viewport check leaves alone', () => {
 });
 
 // Value: protects=which actions read a screenshot point (drag start, zoom, scroll, type) get the size check
-// Value: fails_when=a READS_COORDINATES row is dropped or ref/selector stops overriding coordinates
+// Value: fails_when=a READS_COORDINATES row is dropped, or a ref hides coordinates the action falls back to
 // Value: why_new=existing tests cover only left_click, ref and resize_page; seam=none; no_claim=none beyond protects
 describe('which actions use screenshot coordinates', () => {
   it.each([
     [{ action: 'left_click_drag', startCoordinates: { x: 1, y: 1 } }, true],
-    [{ action: 'left_click_drag', startCoordinates: { x: 1, y: 1 }, startRef: 'r' }, false],
+    [{ action: 'left_click_drag', startCoordinates: { x: 1, y: 1 }, startRef: 'r' }, true],
+    [{ action: 'left_click_drag', startRef: 'a', ref: 'b' }, false],
+    [{ action: 'double_click', coordinates: { x: 1, y: 1 }, ref: 'r' }, true],
+    [{ action: 'left_click', coordinates: { x: 1, y: 1 }, ref: 'r' }, false],
     [{ action: 'zoom', region: { x0: 0, y0: 0, x1: 5, y1: 5 } }, true],
     [{ action: 'scroll', coordinates: { x: 1, y: 1 } }, true],
-    [{ action: 'scroll', coordinates: { x: 1, y: 1 }, ref: 'r' }, false],
+    [{ action: 'scroll', coordinates: { x: 1, y: 1 }, ref: 'r' }, true],
     [{ action: 'hover', coordinates: { x: 1, y: 1 }, selector: '#a' }, false],
     [{ action: 'screenshot' }, false],
   ])('%j -> %s', (args, expected) => {
@@ -251,11 +238,11 @@ describe('debugger session owners', () => {
   });
 });
 
-// Value: protects=a page that never stays still still yields an image; the click guard decides later
+// Value: protects=a page that never stays still yields an image, but no size to place clicks with
 // Value: fails_when=the retry loop becomes unbounded or throws after the last attempt
 // Value: why_new=existing retry test resizes once only; seam=none; no_claim=none beyond protects
 describe('screenshot of a page that keeps resizing', () => {
-  it('gives up after three attempts and returns the last measured size', async () => {
+  it('gives up after three attempts and reports no size', async () => {
     let height = 600;
     browser.onCapture = () => browser.resizeTo((height += 10));
 
@@ -263,7 +250,7 @@ describe('screenshot of a page that keeps resizing', () => {
 
     expect(browser.capturedHeights).toHaveLength(3);
     expect(shot.dataUrl).toBe('data:image/png;base64,png');
-    expect(shot.viewport).not.toBeNull();
+    expect(shot.viewport).toBeNull();
   });
 });
 
@@ -313,6 +300,14 @@ describe('screenshot with a requested size', () => {
     expect(shot.viewport).toMatchObject({ width: 800, height: 600 });
     expect(browser.attached.has(TAB)).toBe(true);
     expect(browser.emulated).toBeNull();
+  });
+
+  it('lets go of the tab at once when the size cannot be given back', async () => {
+    browser.failing.add('Emulation.clearDeviceMetricsOverride');
+
+    await run(m.captureViewport(TAB, { width: 800, height: 600 }));
+
+    expect(browser.attached.has(TAB)).toBe(false);
   });
 
   it('gives the page its own size back when the capture fails', async () => {

@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { FakeDebuggerBrowser, WIDTH } from './fake-debugger-browser';
+import type { ToolResult } from '@/common/tool-handler';
+import { FakeDebuggerBrowser, run, WIDTH } from './fake-debugger-browser';
 
 vi.mock('@/utils/image-utils', () => ({
   compressImage: vi.fn(async () => ({
@@ -16,6 +17,8 @@ vi.mock('@/entrypoints/background/tools/browser/interaction', () => ({
 
 const TAB = { id: 7, windowId: 1, url: 'https://example.com/' } as chrome.tabs.Tab;
 
+const textOf = (result: ToolResult) => (result.content[0] as { text: string }).text;
+
 /** The two tools as the server calls them, on a fresh browser model. */
 async function loadTools(browser: FakeDebuggerBrowser) {
   vi.resetModules();
@@ -27,17 +30,6 @@ async function loadTools(browser: FakeDebuggerBrowser) {
     vi.spyOn(tool as never, 'tryGetTab' as never).mockResolvedValue(TAB as never);
   }
   return { screenshotTool, computerTool, clickTool };
-}
-
-/** Drive fake time until the promise settles. */
-async function run<T>(promise: Promise<T>): Promise<T> {
-  let settled = false;
-  const tracked = promise.finally(() => {
-    settled = true;
-  });
-  tracked.catch(() => {});
-  for (let i = 0; i < 1_000 && !settled; i += 1) await vi.advanceTimersByTimeAsync(10);
-  return tracked;
 }
 
 // Value: protects=a screenshot taken by one tool makes the other refuse a click once the page has another size
@@ -76,6 +68,24 @@ describe('click by coordinates after a screenshot', () => {
     expect(tools.clickTool.execute).toHaveBeenCalledTimes(1);
   });
 
+  it('does not click on another site that opened while the page settled', async () => {
+    vi.mocked(chrome.tabs.get).mockResolvedValueOnce({ ...TAB, url: 'https://other.test/' });
+
+    const result = await click();
+
+    expect(tools.clickTool.execute).not.toHaveBeenCalled();
+    expect(textOf(result)).toContain('Domain changed since last screenshot');
+  });
+
+  it('asks for a screenshot without width/height after one with a requested size', async () => {
+    await run(tools.screenshotTool.execute({ tabId: TAB.id, width: 800, height: 600 } as never));
+
+    const result = await click();
+
+    expect(tools.clickTool.execute).not.toHaveBeenCalled();
+    expect(textOf(result)).toContain('Take a new screenshot without width/height');
+  });
+
   it('does not click after the page was resized', async () => {
     browser.resizeTo(500);
 
@@ -83,6 +93,6 @@ describe('click by coordinates after a screenshot', () => {
 
     expect(tools.clickTool.execute).not.toHaveBeenCalled();
     expect(result.isError).toBe(true);
-    expect((result.content[0] as { text: string }).text).toContain(`to ${WIDTH}x500`);
+    expect(textOf(result)).toContain(`to ${WIDTH}x500`);
   });
 });
