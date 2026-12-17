@@ -237,6 +237,13 @@ function getOrCreateStopPromise(session: TraceSessionState): Promise<{ completed
   return session.stopPromise;
 }
 
+/** Let go of the tab: stop listening and release the debugger. */
+async function endSession(tabId: number, session: TraceSessionState): Promise<void> {
+  chrome.debugger.onEvent.removeListener(session.listener);
+  sessions.delete(tabId);
+  await cdpSessionManager.detach(tabId, 'performance').catch(() => {});
+}
+
 /**
  * Start performance trace
  */
@@ -319,16 +326,7 @@ class PerformanceStartTraceTool extends BaseBrowserToolExecutor {
         }
 
         const metrics = await enablePerformanceMetrics(tabId);
-        try {
-          chrome.debugger.onEvent.removeListener(state.listener);
-        } catch {
-          // ignore
-        }
-        try {
-          await cdpSessionManager.detach(tabId, 'performance');
-        } catch {
-          // ignore
-        }
+        await endSession(tabId, state);
 
         const endedAt = Date.now();
         const trace = { traceEvents: state.events };
@@ -345,8 +343,6 @@ class PerformanceStartTraceTool extends BaseBrowserToolExecutor {
           saved,
           metrics,
         });
-        sessions.delete(tabId);
-
         return {
           content: [
             {
@@ -421,7 +417,11 @@ class PerformanceStopTraceTool extends BaseBrowserToolExecutor {
       let stopResult: { completed: boolean } = { completed: false };
       if (session.recording) {
         // End tracing and wait for completion signal
-        await cdpSessionManager.sendCommand(tabId, 'Tracing.end');
+        await cdpSessionManager.sendCommand(tabId, 'Tracing.end').catch(async (error) => {
+          // The trace is lost, for example after "Cancel" on the debugger bar. Let a new one start.
+          await endSession(tabId, session);
+          throw error;
+        });
         await getOrCreateStopPromise(session);
         stopResult = await session.stopPromise!;
       } else {
@@ -431,17 +431,7 @@ class PerformanceStopTraceTool extends BaseBrowserToolExecutor {
       // Fetch metrics before detach
       const metrics = await enablePerformanceMetrics(tabId);
 
-      // Cleanup event listener and detach
-      try {
-        chrome.debugger.onEvent.removeListener(session.listener);
-      } catch {
-        // ignore
-      }
-      try {
-        await cdpSessionManager.detach(tabId, 'performance');
-      } catch {
-        // ignore
-      }
+      await endSession(tabId, session);
 
       const endedAt = Date.now();
       const trace = { traceEvents: session.events };
@@ -466,8 +456,6 @@ class PerformanceStopTraceTool extends BaseBrowserToolExecutor {
         saved,
         metrics,
       });
-
-      sessions.delete(tabId);
 
       return {
         content: [

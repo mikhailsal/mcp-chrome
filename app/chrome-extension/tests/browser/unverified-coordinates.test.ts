@@ -69,7 +69,31 @@ describe('coordinates that cannot be checked', () => {
     const { result, action } = await act();
 
     expect(action).not.toHaveBeenCalled();
-    expect(textOf(result)).toContain('does not report its size now');
+    expect(textOf(result)).toContain('does not report a steady size now');
+  });
+
+  it('refuses while the page never stops changing its size', async () => {
+    rememberScreenshot();
+    let reads = 0;
+    vi.mocked(chrome.debugger.sendCommand).mockImplementation((async () => {
+      reads += 1;
+      return { result: { value: [WIDTH, FULL_HEIGHT - BAR_HEIGHT + (reads % 2) * 10, 1] } };
+    }) as never);
+
+    const { result, action } = await act();
+
+    expect(action).not.toHaveBeenCalled();
+    expect(textOf(result)).toContain('does not report a steady size now');
+  });
+
+  it('refuses when the tab was closed meanwhile', async () => {
+    rememberScreenshot();
+    vi.mocked(chrome.tabs.get).mockRejectedValue(new Error('No tab with id'));
+
+    const { result, action } = await act();
+
+    expect(action).not.toHaveBeenCalled();
+    expect(textOf(result)).toContain('was closed');
   });
 
   it('refuses, and stays detached, when the user cancels debugging meanwhile', async () => {
@@ -139,6 +163,12 @@ describe('screenshot without the debugger', () => {
     await expect(shoot()).rejects.toThrow('in the background');
   });
 
+  it('drops the picture when the tab moved to another window meanwhile', async () => {
+    tabs({ windowId: 1 }, { windowId: 2 });
+
+    await expect(shoot()).rejects.toThrow('moved to another window');
+  });
+
   it('reports no size when the page was resized meanwhile', async () => {
     tabs({}, {});
     capture.mockImplementation(async () => {
@@ -148,4 +178,28 @@ describe('screenshot without the debugger', () => {
 
     expect((await shoot()).viewport).toBeNull();
   });
+});
+
+// Value: protects=full-page and element screenshots never show the tab in front instead of the requested one
+// Value: fails_when=they photograph the focused window again, whichever tab it shows
+// Value: why_new=the existing full-page test replaces the capture itself; seam=private capture methods
+// Value: no_claim=what real captureVisibleTab returns (mocked)
+it.each(['_captureFullPage', '_captureElement'])('%s refuses a background tab', async (method) => {
+  const { screenshotTool } = await import('@/entrypoints/background/tools/browser/screenshot');
+  vi.spyOn(screenshotTool as never, 'sendMessageToTab' as never).mockResolvedValue({
+    rect: { x: 0, y: 0, width: 10, height: 10 },
+    devicePixelRatio: 1,
+  } as never);
+  const photo = vi.fn().mockResolvedValue('data:image/png;base64,other');
+  chrome.tabs.captureVisibleTab = photo as never;
+  vi.mocked(chrome.tabs.get).mockResolvedValue({ ...tab, active: false } as never);
+  const page = { totalHeight: 900, viewportHeight: 900, totalWidth: 10, devicePixelRatio: 1 };
+  const capture = (
+    screenshotTool as unknown as Record<string, (...a: unknown[]) => Promise<string>>
+  )[method];
+
+  await expect(run(capture.call(screenshotTool, tab.id, {}, page))).rejects.toThrow(
+    'in the background',
+  );
+  expect(photo).not.toHaveBeenCalled();
 });

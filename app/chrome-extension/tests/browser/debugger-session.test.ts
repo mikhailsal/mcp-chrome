@@ -34,10 +34,36 @@ describe('the user cancels debugging while a tool works', () => {
 
     await cdpSessionManager.detach(TAB, 'a');
     await expect(cdpSessionManager.sendCommand(TAB, 'Page.enable')).rejects.toThrow('cancelled');
+    await expect(cdpSessionManager.attach(TAB, 'a')).rejects.toThrow('has not ended yet');
     expect(browser.attached.has(TAB)).toBe(false);
 
     await cdpSessionManager.detach(TAB, 'a');
-    await expect(cdpSessionManager.sendCommand(TAB, 'Page.enable')).resolves.toEqual({});
+    await expect(cdpSessionManager.attach(TAB, 'a')).resolves.toBeUndefined();
+  });
+
+  it('does not finish a double click through the session of a newer call', async () => {
+    const { cdpSessionManager } = await startWorker();
+    const { computerTool } = await import('@/entrypoints/background/tools/browser/computer');
+    const sent: string[] = [];
+    vi.mocked(chrome.debugger.sendCommand).mockImplementation((async (
+      _target: object,
+      _method: string,
+      params: { type: string },
+    ) => {
+      sent.push(params.type);
+      if (sent.length > 1) return;
+      browser.cancel();
+      await cdpSessionManager.attach(TAB, 'network-capture');
+    }) as never);
+
+    const result = await computerTool.execute({
+      action: 'double_click',
+      tabId: TAB,
+      coordinates: { x: 5, y: 5 },
+    });
+
+    expect(sent).toEqual(['mouseMoved']);
+    expect(result.isError).toBe(true);
   });
 
   it('keeps a newer session when the interrupted tool lets go', async () => {
@@ -50,7 +76,12 @@ describe('the user cancels debugging while a tool works', () => {
 
     expect(browser.attached.has(TAB)).toBe(true);
   });
+});
 
+// Value: protects=a long recording ended by Cancel does not lock the tab for later calls
+// Value: fails_when=a capture or trace keeps its hold after Cancel, so it cannot start again
+// Value: why_new=the tests above release by hand; seam=none; no_claim=real traces (mocked chrome.debugger)
+describe('the user cancels debugging during a recording', () => {
   it('frees the tab for later calls when it ends a network capture', async () => {
     const { cdpSessionManager } = await startWorker();
     const { networkDebuggerStartTool } =
@@ -62,8 +93,37 @@ describe('the user cancels debugging while a tool works', () => {
     browser.cancel();
     await vi.advanceTimersByTimeAsync(0);
 
-    await expect(cdpSessionManager.sendCommand(TAB, 'Page.enable')).resolves.toEqual({});
+    await expect(cdpSessionManager.attach(TAB, 'network-capture')).resolves.toBeUndefined();
   });
+
+  it('leaves the tab usable after a cancelled performance trace', async () => {
+    await startWorker();
+    const { performanceStartTraceTool: start, performanceStopTraceTool: stop } =
+      await import('@/entrypoints/background/tools/browser/performance');
+    const { keyboardTool } = await import('@/entrypoints/background/tools/browser/keyboard');
+    const textOf = (result: unknown) => JSON.stringify(result);
+    expect(textOf(await start.execute({ tabId: TAB }))).toContain('is recording');
+
+    browser.cancel();
+
+    const typed = await keyboardTool.execute({ tabId: TAB, keys: 'hello', inputMode: 'text' });
+    expect(typed.isError).toBe(false);
+    expect(textOf(await stop.execute({ tabId: TAB }))).toContain('cancelled');
+    expect(textOf(await start.execute({ tabId: TAB }))).toContain('is recording');
+  });
+});
+
+// Value: protects=only an explicit attach brings the debugger bar back
+// Value: fails_when=a command without a session attaches on demand, for example a late read of a finished call
+// Value: why_new=on-demand attach was the old behaviour; seam=none; no_claim=none beyond protects
+it('never attaches for a command alone, not even while the tab waits for the next call', async () => {
+  const { cdpSessionManager } = await startWorker();
+  await expect(cdpSessionManager.sendCommand(TAB, 'Page.enable')).rejects.toThrow('not attached');
+
+  await cdpSessionManager.withSession(TAB, 'a', async () => undefined);
+  await expect(cdpSessionManager.sendCommand(TAB, 'Page.enable')).rejects.toThrow('not attached');
+
+  expect(chrome.debugger.attach).toHaveBeenCalledTimes(1);
 });
 
 // Value: protects=tools keep working on a tab that stayed attached across a service worker restart

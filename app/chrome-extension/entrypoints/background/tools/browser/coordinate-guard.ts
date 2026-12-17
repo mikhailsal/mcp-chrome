@@ -78,14 +78,9 @@ const viewportChanged = (before: Viewport, now: Viewport) =>
 const SIZE_UNKNOWN =
   'The page did not report a steady size while the last screenshot was taken, so its coordinates cannot be placed on the page.';
 const PAGE_SILENT =
-  'The page does not report its size now (a dialog may be open, or debugging was cancelled), so the screenshot coordinates cannot be checked.';
+  'The page does not report a steady size now (it is being resized, a dialog is open, or debugging was cancelled), so the screenshot coordinates cannot be checked.';
 const SCREENSHOT_REPLACED =
   'The screenshot of this tab was replaced or expired while the action was being prepared, so the coordinates may belong to another image.';
-
-/** The tab as it is now: it may have navigated since the caller looked it up. */
-async function refresh(tab: chrome.tabs.Tab): Promise<chrome.tabs.Tab> {
-  return (await chrome.tabs.get(tab.id!).catch(() => null)) ?? tab;
-}
 
 /**
  * Run a coordinate action only while the page has the size it had on the screenshot. When
@@ -114,7 +109,10 @@ export async function withScreenshotViewport(
     const now = attached ? await settleViewport(tabId) : await readViewportFromPage(tabId);
     if (!now) return refuse(args.action, PAGE_SILENT);
     if (!sameViewport(expected, now)) return refuse(args.action, viewportChanged(expected, now));
-    const current = await refresh(tab);
+    // The tab may have navigated or closed since the caller looked it up
+    const current = await chrome.tabs.get(tabId).catch(() => null);
+    if (!current)
+      return createErrorResponse(`Tab ${tabId} was closed. ${args.action} was not performed.`);
     // Last check before the action reads the same context to scale the coordinates
     if (screenshotContextManager.getContext(tabId) !== context)
       return refuse(args.action, SCREENSHOT_REPLACED);

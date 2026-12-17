@@ -599,7 +599,6 @@ class NetworkDebuggerStartTool extends BaseBrowserToolExecutor {
 
     const responseBodyPromise = (async () => {
       try {
-        // Will attach temporarily if needed
         const result = (await cdpSessionManager.sendCommand(
           tabId,
           'Network.getResponseBody',

@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('@/utils/cdp-session-manager', () => ({
   cdpSessionManager: {
+    withSession: (_tabId: number, _owner: string, work: () => Promise<unknown>) => work(),
     sendCommand: vi.fn().mockResolvedValue({}),
   },
 }));

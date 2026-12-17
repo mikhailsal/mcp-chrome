@@ -17,6 +17,7 @@ vi.mock('@/utils/screenshot-context', () => ({
 vi.mock('@/utils/cdp-session-manager', () => ({
   cdpSessionManager: {
     infobarRequestedAt: 0,
+    sendAs: vi.fn().mockResolvedValue({}),
     withSession: vi
       .fn()
       .mockImplementation(async (_tabId: number, _label: string, callback) => callback()),

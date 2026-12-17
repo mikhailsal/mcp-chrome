@@ -23,6 +23,11 @@ function release(owners: Owners, owner: OwnerTag): boolean {
   return true;
 }
 
+const notAttached = (tabId: number) =>
+  new Error(
+    `Debugger is not attached to tab ${tabId}: the call has ended, or debugging was cancelled in Chrome's debugger bar`,
+  );
+
 const DEBUGGER_PROTOCOL_VERSION = '1.3';
 
 /**
@@ -41,7 +46,10 @@ const INFOBAR_SURVIVES_DETACH_MS = 4_500;
 
 export class CDPSessionManager {
   private sessions = new Map<number, TabSessionState>();
-  /** Owners that were still at work when the user pressed "Cancel" on the debugger bar. */
+  /**
+   * Owners that were still at work when the user pressed "Cancel" on the debugger bar. Until
+   * such an owner lets go it cannot attach to the tab again, so a release is never ambiguous.
+   */
   private cancelled = new Map<number, Owners>();
   private queues = new Map<number, Promise<void>>();
   private lastDetachAt = 0;
@@ -112,6 +120,11 @@ export class CDPSessionManager {
   }
 
   private async attachNow(tabId: number, owner: OwnerTag): Promise<void> {
+    if (this.cancelled.get(tabId)?.has(owner)) {
+      throw new Error(
+        `Debugging of tab ${tabId} was cancelled in Chrome's debugger bar, and the interrupted call (${owner}) has not ended yet`,
+      );
+    }
     const state = this.sessions.get(tabId);
     if (state) {
       clearTimeout(state.lingerTimer);
@@ -215,16 +228,11 @@ export class CDPSessionManager {
   }
 
   /**
-   * Send a CDP command. Requires that this manager has attached to the tab.
-   * If not attached by us, will attempt a one-shot attach around the call.
+   * Send a CDP command to a tab this manager is attached to. It never attaches on demand: a
+   * command left over from interrupted work would bring back the bar the user has dismissed.
    *
    * Pass `sessionId` to address a child protocol session of the tab (for example a
    * cross-origin iframe attached through `Target.setAutoAttach` with `flatten: true`).
-   * A child session only exists while the tab stays attached, so there is no
-   * one-shot fallback for it.
-   *
-   * After "Cancel" on the debugger bar the commands of the interrupted work fail: a one-shot
-   * attach would bring back the bar the user has just dismissed.
    */
   async sendCommand<T = any>(
     tabId: number,
@@ -232,23 +240,23 @@ export class CDPSessionManager {
     params?: object,
     sessionId?: string,
   ): Promise<T> {
-    const state = this.sessions.get(tabId);
-    if (sessionId) {
-      if (!state) {
-        throw new Error(`Debugger is not attached to tab ${tabId}; child session is gone`);
-      }
-      return (await chrome.debugger.sendCommand({ tabId, sessionId }, method, params)) as T;
-    }
-    if (state && state.owners.size > 0) {
-      return (await chrome.debugger.sendCommand({ tabId }, method, params)) as T;
-    }
-    if (!state && this.cancelled.has(tabId)) {
-      throw new Error(`Debugging of tab ${tabId} was cancelled in Chrome's debugger bar`);
-    }
-    // Fallback: temporary session (reuses a lingering one)
-    return await this.withSession<T>(tabId, `send:${method}`, async () => {
-      return (await chrome.debugger.sendCommand({ tabId }, method, params)) as T;
-    });
+    if (!this.sessions.get(tabId)?.owners.size) throw notAttached(tabId);
+    const target = sessionId ? { tabId, sessionId } : { tabId };
+    return (await chrome.debugger.sendCommand(target, method, params)) as T;
+  }
+
+  /**
+   * The same for a command that changes the page or its input. It fails once the session this
+   * owner attached to is gone, even if another caller has attached to the tab since.
+   */
+  async sendAs<T = any>(
+    owner: OwnerTag,
+    tabId: number,
+    method: string,
+    params?: object,
+  ): Promise<T> {
+    if (!this.sessions.get(tabId)?.owners.has(owner)) throw notAttached(tabId);
+    return this.sendCommand<T>(tabId, method, params);
   }
 }
 

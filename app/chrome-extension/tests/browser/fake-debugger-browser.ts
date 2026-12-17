@@ -102,8 +102,12 @@ export class FakeDebuggerBrowser {
       onDetach: { addListener: (listener: DetachListener) => this.listeners.push(listener) },
       onEvent: { addListener: vi.fn(), removeListener: vi.fn() },
     };
-    // No answer about the tab: the tools keep the one they were called with
-    (chromeApi.tabs as Record<string, unknown>).get = vi.fn(async () => null);
+    (chromeApi.tabs as Record<string, unknown>).get = vi.fn(async (id: number) => ({
+      id,
+      windowId: 1,
+      active: true,
+      url: 'https://example.com/',
+    }));
     chromeApi.scripting = {
       executeScript: vi.fn(async () => [{ result: [WIDTH, this.height, 1] }]),
     };

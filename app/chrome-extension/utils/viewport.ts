@@ -73,7 +73,7 @@ export async function readViewportFromPage(tabId: number): Promise<Viewport | nu
 /**
  * Wait until the viewport of an attached tab stops changing and return its size.
  * `attach()` resolves before the debugger bar appears, so right after it the page still has
- * its old size. `null` when the page does not answer.
+ * its old size. `null` when the page does not answer or never stops changing.
  */
 export async function settleViewport(tabId: number): Promise<Viewport | null> {
   const startedAt = Date.now();
@@ -89,5 +89,5 @@ export async function settleViewport(tabId: number): Promise<Viewport | null> {
     if (!steady) changed = true;
     else if (changed || Date.now() >= infobarDeadline) return current;
   }
-  return current;
+  return null;
 }

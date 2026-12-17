@@ -90,7 +90,7 @@ class CDPHelper {
   }
 
   static async send(tabId: number, method: string, params?: object): Promise<any> {
-    return await cdpSessionManager.sendCommand(tabId, method, params);
+    return await cdpSessionManager.sendAs('computer', tabId, method, params);
   }
 
   static async dispatchMouseEvent(tabId: number, opts: any) {

@@ -9,6 +9,7 @@ import {
 
 const MAX_ATTEMPTS = 3;
 const EMULATION_RELAYOUT_MS = 150;
+const OWNER = 'screenshot';
 
 export interface ViewportCapture {
   dataUrl: string;
@@ -50,7 +51,7 @@ async function withEmulatedSize<T>(
   fn: () => Promise<T>,
 ): Promise<T> {
   if (!size.width && !size.height) return fn();
-  await cdpSessionManager.sendCommand(tabId, 'Emulation.setDeviceMetricsOverride', {
+  await cdpSessionManager.sendAs(OWNER, tabId, 'Emulation.setDeviceMetricsOverride', {
     width: Math.round(size.width || size.height! * (16 / 9)),
     height: Math.round(size.height || size.width! * (9 / 16)),
     deviceScaleFactor: 0,
@@ -62,7 +63,7 @@ async function withEmulatedSize<T>(
     return await fn();
   } finally {
     await cdpSessionManager
-      .sendCommand(tabId, 'Emulation.clearDeviceMetricsOverride', {})
+      .sendAs(OWNER, tabId, 'Emulation.clearDeviceMetricsOverride', {})
       // The page would keep this size for as long as the tab stays attached
       .catch(() => cdpSessionManager.closeWhenFree(tabId));
   }
@@ -73,7 +74,7 @@ export async function captureViewport(
   tabId: number,
   size: { width?: number; height?: number } = {},
 ): Promise<ViewportCapture> {
-  return cdpSessionManager.withSession(tabId, 'screenshot', () =>
+  return cdpSessionManager.withSession(tabId, OWNER, () =>
     withEmulatedSize(tabId, size, () => captureSteady(tabId)),
   );
 }
@@ -82,8 +83,8 @@ async function windowShowing(tabId: number): Promise<number> {
   const tab = await chrome.tabs.get(tabId);
   if (tab.active) return tab.windowId;
   throw new Error(
-    `Tab ${tabId} is in the background and the debugger cannot capture it (DevTools may be open on it). ` +
-      'Switch to the tab or close DevTools, then take the screenshot again.',
+    `Tab ${tabId} is in the background, and this kind of screenshot shows only the tab in front. ` +
+      'Switch to the tab, then take the screenshot again.',
   );
 }
 
@@ -96,7 +97,8 @@ export async function captureVisiblePage(tabId: number): Promise<ViewportCapture
   const before = await readViewportFromPage(tabId);
   const dataUrl = await chrome.tabs.captureVisibleTab(windowId, { format: 'png' });
   const after = await readViewportFromPage(tabId);
-  await windowShowing(tabId);
+  if ((await windowShowing(tabId)) !== windowId)
+    throw new Error(`Tab ${tabId} moved to another window. Take the screenshot again.`);
   const steady = before && after && sameViewport(before, after);
   return { dataUrl, viewport: steady ? before : null };
 }
